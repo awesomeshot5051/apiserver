@@ -66,4 +66,7 @@ Secrets, certificates and keys are never committed.
 
 ## License
 
-All rights reserved unless stated otherwise. See the ETVaultGuard repository for the software license.
+ETVaultGuard API is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use it, modify it
+and submit pull requests. You may not sell it or sell access to it, or use it commercially. Copies and derived works must
+keep the copyright notice and the license (see the "Notices" section of the license), which is how credit is kept.
+This is not an OSI open-source license.

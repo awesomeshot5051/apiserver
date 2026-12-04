@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 this server.** Clients must be ETVaultGuard 10.0 or later. There is no upgrade path for old data or old clients.
 
 ### Changed
+- The license is now the PolyForm Noncommercial License 1.0.0 (source-available; no commercial use or selling access).
 
 - Complete rewrite as a Spring Boot 4 service (Java 25) with its own typed REST API under `/v1`, replacing the previous
   server and the clients' direct database access.
