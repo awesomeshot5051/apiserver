@@ -1,0 +1,70 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.0.3'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'net.englandtechnologies'
+version = '2.0.0'
+description = 'ETVaultGuard API server'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // HTTP API (Spring MVC, embedded Tomcat, Jackson 3)
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+
+    // JDBC with HikariCP pooling
+    implementation 'org.springframework.boot:spring-boot-starter-jdbc'
+    runtimeOnly 'org.mariadb.jdbc:mariadb-java-client'
+
+    // Schema migrations. Used only by the "migrate" command, never started with the web server.
+    // flyway-mysql also provides MariaDB support.
+    implementation 'org.flywaydb:flyway-core'
+    runtimeOnly 'org.flywaydb:flyway-mysql'
+
+    // Argon2id hashing of the client auth value (Argon2PasswordEncoder) ...
+    implementation 'org.springframework.security:spring-security-crypto'
+    // ... and the Argon2 and HKDF primitives it needs, also used by the create-user command.
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
+}
+
+dependencies {
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-mariadb'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'etvaultguard-api.jar'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    // Integration tests start a real MariaDB with Docker (Testcontainers). Without Docker they are
+    // skipped, and the unit tests still run.
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat 'short'
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xlint:all'
+}
+
+// Local-only deployment task (git-ignored). Provides "./gradlew publish".
+if (file("deploy.gradle").exists()) {
+    apply from: "deploy.gradle"
+}

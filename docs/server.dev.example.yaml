@@ -1,0 +1,19 @@
+# Dev copy of server.yaml for running the API on your own PC (see docs/DEV.md).
+# It lives at ~/.config/etvaultguard-dev/server.yaml, outside the repo.
+# NEVER commit the real file. The repo's .gitignore already excludes server.yaml.
+#
+# This file is for a development database. The account logs in with a client certificate, so there is no
+# password. There is no migrate section: development never runs the migrate command.
+
+vault:
+  database:
+    # The account logs in with its client certificate. The driver only reads keystores, so
+    # client-dev.p12 is the PEM pair packed with a random keystore password (see docs/DEV.md).
+    # If the database certificate does not contain the host name you connect to, change
+    # verify-full to verify-ca.
+    url: "jdbc:mariadb://db.example.internal:3306/etvaultguard?sslMode=verify-full&serverSslCert=/etc/etvaultguard/db-tls/ca-cert.pem&keyStore=~/.config/etvaultguard-dev/client-dev.p12&keyStoreType=PKCS12&keyStorePassword=CHANGE_ME_KEYSTORE_PASS"
+    username: etvg_api
+
+  security:
+    # At least 32 random bytes, base64 text:  openssl rand -base64 48
+    server-secret: "CHANGE_ME"

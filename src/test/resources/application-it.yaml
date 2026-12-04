@@ -1,0 +1,23 @@
+# Defaults for the integration tests. Individual tests override single values with
+# @TestPropertySource (for example the rate limit tests), which takes precedence over this file.
+vault:
+  maintenance:
+    enabled: false
+  # Cheap Argon2 so the tests are fast. The unit tests prove the real parameters give the contract's keys.
+  kdf:
+    iterations: 1
+    memory-kib: 8192
+    parallelism: 1
+  verifier:
+    iterations: 1
+    memory-kib: 8192
+    parallelism: 1
+  # High enough that many requests from one address do not trip the limits by accident.
+  limits:
+    login-per-ip-per-minute: 100000
+    login-global-per-minute: 100000
+    prelogin-per-ip-per-minute: 100000
+    keepalive-per-ip-per-minute: 100000
+    health-per-ip-per-minute: 100000
+    register-per-ip-per-hour: 100000
+    register-global-per-hour: 100000

@@ -1,0 +1,70 @@
+package net.englandtechnologies.vaultapi.accounts;
+
+/**
+ * Request and response bodies of the account endpoints. Field names are the wire format.
+ *
+ * <p>The client derives the auth key itself (login option b), so the server never receives a
+ * password. A request carries the salt the client chose, the Argon2 parameters it used (which
+ * must equal the server's current defaults), and the derived {@code authKey}.</p>
+ */
+public final class AccountDtos {
+
+    private AccountDtos() {
+    }
+
+    /**
+     * The Argon2id parameters a client must use for a new account.
+     */
+    public record KdfDefaultsResponse(String kdf, int iterations, int memoryKiB, int parallelism, int version) {
+    }
+
+    /**
+     * @param role    {@code USER} or {@code ADMIN}. SUPERADMIN can never be requested here.
+     * @param status  {@code ACTIVE} or {@code DISABLED}; omitted means ACTIVE
+     * @param salt    base64url, 16 random bytes chosen by the client
+     * @param authKey base64url, 32 bytes, derived on the client
+     */
+    public record CreateUserRequest(String role, String status, String username, String displayName, String salt,
+                                    int iterations, int memoryKiB, int parallelism, int version,
+                                    String authKey) {
+    }
+
+    /**
+     * @param currentAuthKey auth key derived from the current password with the account's current salt
+     * @param salt           new random salt chosen by the client
+     * @param newAuthKey     auth key derived from the new password with the new salt and the server's defaults
+     */
+    public record ChangePasswordRequest(String currentAuthKey, String salt, int iterations, int memoryKiB,
+                                        int parallelism, int version, String newAuthKey) {
+    }
+
+    public record OkResponse(boolean ok) {
+    }
+
+    /**
+     * Self-registration. There is deliberately no role: a self-registered account is always a standard user.
+     */
+    public record RegisterRequest(String username, String displayName, String salt, int iterations, int memoryKiB,
+                                  int parallelism, int version, String authKey) {
+    }
+
+    /**
+     * @param status ACTIVE (can sign in now) or PENDING (waits for an administrator)
+     */
+    public record RegisterResponse(boolean ok, String status) {
+    }
+
+    /**
+     * @param mode   DISABLED, APPROVAL or OPEN
+     * @param policy the password policy the client enforces when the user picks a password
+     */
+    public record RegistrationStatusResponse(boolean ok, String mode,
+                                             net.englandtechnologies.vaultapi.admin.AdminDtos.PasswordPolicy policy) {
+    }
+
+    public record CreatedUser(String id, String username, String displayName, String role) {
+    }
+
+    public record CreatedUserResponse(boolean ok, CreatedUser user) {
+    }
+}

@@ -1,0 +1,349 @@
+package net.englandtechnologies.vaultapi.accounts;
+
+import net.englandtechnologies.vaultapi.access.PolicyEngine;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.ChangePasswordRequest;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreateUserRequest;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreatedUser;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreatedUserResponse;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.KdfDefaultsResponse;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.OkResponse;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.RegisterRequest;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.RegisterResponse;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.RegistrationStatusResponse;
+import net.englandtechnologies.vaultapi.auth.AuthService;
+import net.englandtechnologies.vaultapi.admin.AdminRepository;
+import net.englandtechnologies.vaultapi.admin.SystemSettingsRepository;
+import net.englandtechnologies.vaultapi.auth.AttemptOutcome;
+import net.englandtechnologies.vaultapi.auth.ClientAddress;
+import net.englandtechnologies.vaultapi.auth.KdfParams;
+import net.englandtechnologies.vaultapi.auth.KdfProfileCache;
+import net.englandtechnologies.vaultapi.auth.LoginAttemptRepository;
+import net.englandtechnologies.vaultapi.auth.RateLimiters;
+import net.englandtechnologies.vaultapi.auth.ServerHasher;
+import net.englandtechnologies.vaultapi.auth.ServerSecrets;
+import net.englandtechnologies.vaultapi.auth.SessionRepository;
+import net.englandtechnologies.vaultapi.auth.SlidingWindowLimiter;
+import net.englandtechnologies.vaultapi.auth.UserRepository;
+import net.englandtechnologies.vaultapi.auth.UserRow;
+import net.englandtechnologies.vaultapi.auth.UsernameNormalizer;
+import net.englandtechnologies.vaultapi.web.ApiException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Account creation through the API.
+ *
+ * <p>Rules enforced here (and, for "exactly one SuperAdmin", also by the database):</p>
+ * <ul>
+ * <li>No request can create or promote a SuperAdmin. That account is created on the server with
+ * the {@code create-superadmin} command, which works only while none exists.</li>
+ * <li>Creating an account needs the {@code users.create} action (policy engine). Creating an
+ * <em>admin</em> additionally needs the caller to be an admin or the SuperAdmin, even if a
+ * policy ever grants {@code users.create} to ordinary accounts.</li>
+ * <li>The password never reaches the server. The client sends its salt, the Argon2 parameters it
+ * used, and the derived auth key. The parameters must equal the server's current defaults, so a
+ * client cannot register an account with weak parameters.</li>
+ * <li>Accounts created by someone else are flagged {@code must_change_password}, because the
+ * creator knows the first password.</li>
+ * </ul>
+ */
+@Service
+public class AccountService {
+
+    private static final Logger log = LoggerFactory.getLogger(AccountService.class);
+    private static final int MAX_DISPLAY_NAME = 100;
+
+    private final AccountRepository accounts;
+    private final AuthService auth;
+    private final PolicyEngine policies;
+    private final KdfProfileCache kdfProfiles;
+    private final ServerHasher hasher;
+    private final RateLimiters limiters;
+    private final UserRepository users;
+    private final SessionRepository sessions;
+    private final LoginAttemptRepository attempts;
+    private final ServerSecrets secrets;
+    private final TransactionTemplate tx;
+    private final SystemSettingsRepository settings;
+    private final AdminRepository adminRepository;
+    private final Clock clock;
+
+    public AccountService(AccountRepository accounts, AuthService auth, PolicyEngine policies,
+                          KdfProfileCache kdfProfiles, ServerHasher hasher, RateLimiters limiters,
+                          UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
+                          ServerSecrets secrets, TransactionTemplate tx, SystemSettingsRepository settings,
+                          AdminRepository adminRepository, Clock clock) {
+        this.accounts = accounts;
+        this.auth = auth;
+        this.policies = policies;
+        this.kdfProfiles = kdfProfiles;
+        this.hasher = hasher;
+        this.limiters = limiters;
+        this.users = users;
+        this.sessions = sessions;
+        this.attempts = attempts;
+        this.secrets = secrets;
+        this.tx = tx;
+        this.settings = settings;
+        this.adminRepository = adminRepository;
+        this.clock = clock;
+    }
+
+    // ------------------------------------------------------------------ public information
+
+    /**
+     * The Argon2 parameters for new accounts. Public and not secret: prelogin shows the same
+     * values for every account.
+     */
+    public KdfDefaultsResponse kdfDefaults(String remoteAddress) {
+        throttle(limiters.kdfDefaultsPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        KdfParams d = kdfProfiles.defaults();
+        return new KdfDefaultsResponse("argon2id", d.iterations(), d.memoryKib(), d.parallelism(), d.version());
+    }
+
+    // ------------------------------------------------------------------ create user
+
+    public CreatedUserResponse createUser(String authorizationHeader, CreateUserRequest body, String remoteAddress) {
+        throttle(limiters.createUserPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        String actorId = auth.authenticate(authorizationHeader);
+        if (body == null) {
+            throw ApiException.badRequest();
+        }
+
+        // Authorization first: who may do this at all.
+        if (!policies.allowedActions(actorId).contains("users.create")) {
+            throw ApiException.forbidden();
+        }
+        Role requested = parseCreatableRole(body.role());
+        if (requested == Role.ADMIN && accounts.roleOf(actorId) == Role.USER) {
+            // Only admins and the SuperAdmin may create admins.
+            throw ApiException.forbidden();
+        }
+
+        ValidatedAccount account = validate(body.username(), body.displayName(), body.salt(), body.iterations(),
+                body.memoryKiB(), body.parallelism(), body.version(), body.authKey());
+
+        String status = parseStatus(body.status());
+        String id = UUID.randomUUID().toString();
+        String authHash = hasher.hash(body.authKey());
+        String template = requested == Role.ADMIN ? "admin" : "user";
+        accounts.createAccount(
+                new AccountRepository.NewAccount(id, account.username(), account.displayName(), account.salt(),
+                        account.kdf(), authHash, status, true),
+                template, actorId, now());
+        log.info("Account created: {} with role {} and status {} by user {}", account.username(), requested, status, actorId);
+        return new CreatedUserResponse(true,
+                new CreatedUser(id, account.username(), account.displayName(), requested.name()));
+    }
+
+    // ------------------------------------------------------------------ self-registration
+
+    /** Names that look like staff or the system. Nobody can register them for themselves. */
+    private static final java.util.Set<String> RESERVED_NAMES = java.util.Set.of("admin", "administrator", "root",
+            "superadmin", "system", "support", "security", "owner", "etvaultguard", "englandtechnologies", "noreply");
+    private static final int MAX_PENDING = 200;
+
+    /**
+     * Tells a client whether it should offer "Create account", and the password policy to enforce.
+     * Public: it reveals nothing about accounts.
+     */
+    public RegistrationStatusResponse registrationStatus(String remoteAddress) {
+        throttle(limiters.kdfDefaultsPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        return new RegistrationStatusResponse(true, settings.registrationMode(), settings.passwordPolicy());
+    }
+
+    /**
+     * Creates an account for someone who is not signed in, when the SuperAdmin has allowed it.
+     *
+     * <ul>
+     * <li>The account is always a standard user, never an admin.</li>
+     * <li>In APPROVAL mode it is PENDING (cannot sign in) until an admin activates it, and every admin
+     * gets a message. In OPEN mode it is ACTIVE at once.</li>
+     * <li>Limited per address and in total per hour, and the number of waiting accounts is capped, so
+     * the endpoint cannot be used to fill the database or burn CPU on password hashing.</li>
+     * <li>As everywhere, the password never arrives: the request carries the salt, the Argon2
+     * parameters (which must be the server's defaults) and the derived key.</li>
+     * </ul>
+     */
+    public RegisterResponse register(RegisterRequest body, String remoteAddress) {
+        String mode = settings.registrationMode();
+        if ("DISABLED".equals(mode)) {
+            throw ApiException.registrationClosed();
+        }
+        throttle(limiters.registerPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        throttle(limiters.registerGlobal.tryAcquire("global"));
+        if (body == null) {
+            throw ApiException.badRequest();
+        }
+        ValidatedAccount account = validate(body.username(), body.displayName(), body.salt(), body.iterations(),
+                body.memoryKiB(), body.parallelism(), body.version(), body.authKey());
+        if (RESERVED_NAMES.contains(account.username())) {
+            throw ApiException.usernameTaken();
+        }
+        boolean needsApproval = "APPROVAL".equals(mode);
+        if (needsApproval && accounts.pendingCount() >= MAX_PENDING) {
+            throw ApiException.registrationClosed();
+        }
+
+        String id = UUID.randomUUID().toString();
+        String authHash = hasher.hash(body.authKey());
+        String status = needsApproval ? "PENDING" : "ACTIVE";
+        LocalDateTime now = now();
+        accounts.createAccount(new AccountRepository.NewAccount(id, account.username(), account.displayName(),
+                account.salt(), account.kdf(), authHash, status, false), "user", null, now);
+        if (needsApproval) {
+            String text = account.username() + " has registered and is waiting for approval.";
+            for (var admin : adminRepository.admins()) {
+                adminRepository.addMessage(admin.id(), null, text, now);
+            }
+        }
+        log.info("Self-registered account {} ({}) from {}", account.username(), status,
+                net.englandtechnologies.vaultapi.auth.ClientAddress.forStorage(remoteAddress));
+        return new RegisterResponse(true, status);
+    }
+
+    // ------------------------------------------------------------------ change password
+
+    /**
+     * Changes the signed-in user's own password. The client proves it knows the current password
+     * by sending the auth key derived from it, and supplies a new salt and the new auth key.
+     *
+     * <p>A wrong current key counts as a failed login (the same lockout rules), so a stolen
+     * session cannot be used to guess the password. On success the credentials are replaced, the
+     * must-change flag is cleared, and every other session of the account is revoked.</p>
+     *
+     * @throws ApiException forbidden without the {@code account.change_password} action,
+     *                      invalid_credentials if the current key is wrong or the account is locked
+     */
+    public OkResponse changePassword(String authorizationHeader, ChangePasswordRequest body, String remoteAddress) {
+        throttle(limiters.loginPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        AuthService.AuthenticatedSession session = auth.authenticateSession(authorizationHeader);
+        if (session.isImpersonated()) {
+            throw ApiException.forbidden(); // a switched session never changes the real user's credentials
+        }
+        if (body == null) {
+            throw ApiException.badRequest();
+        }
+        if (!policies.allowedActions(session.userId()).contains("account.change_password")) {
+            throw ApiException.forbidden();
+        }
+
+        byte[] newSalt = decodeFixed(body.salt(), 16).orElseThrow(ApiException::badRequest);
+        KdfParams newParams = new KdfParams(body.version(), body.iterations(), body.memoryKiB(), body.parallelism());
+        if (!newParams.equals(kdfProfiles.defaults())) {
+            throw ApiException.badRequest();
+        }
+        String currentKey = body.currentAuthKey();
+        String newKey = body.newAuthKey();
+        if (decodeFixed(currentKey, 32).isEmpty() || decodeFixed(newKey, 32).isEmpty()) {
+            throw ApiException.badRequest();
+        }
+
+        LocalDateTime now = now();
+        UserRow user = users.findById(session.userId()).orElseThrow(ApiException::invalidSession);
+        if (user.isLocked(now)) {
+            throw ApiException.invalidCredentials();
+        }
+        byte[] usernameHash = secrets.usernameHash(user.username());
+        String ip = ClientAddress.forStorage(remoteAddress);
+
+        if (!hasher.verify(currentKey, user.authHash())) {
+            tx.executeWithoutResult(status -> {
+                users.recordFailure(user.id(), now);
+                attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
+            });
+            log.info("Wrong current password during a password change for {} from {}", user.username(), ip);
+            throw ApiException.invalidCredentials();
+        }
+
+        String newHash = hasher.hash(newKey);
+        tx.executeWithoutResult(status -> {
+            users.changeCredentials(user.id(), newSalt, newParams, newHash, now);
+            sessions.revokeAllExcept(user.id(), session.tokenHash(), now);
+        });
+        log.info("Password changed for {} from {}", user.username(), ip);
+        return new OkResponse(true);
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static String parseStatus(String status) {
+        if (status == null) {
+            return "ACTIVE";
+        }
+        return switch (status.toUpperCase(Locale.ROOT)) {
+            case "ACTIVE" -> "ACTIVE";
+            case "DISABLED" -> "DISABLED";
+            default -> throw ApiException.badRequest();
+        };
+    }
+
+    private static Role parseCreatableRole(String role) {
+        if (role == null) {
+            throw ApiException.badRequest();
+        }
+        return switch (role.toUpperCase(Locale.ROOT)) {
+            case "USER" -> Role.USER;
+            case "ADMIN" -> Role.ADMIN;
+            default -> throw ApiException.badRequest(); // SUPERADMIN can never be requested
+        };
+    }
+
+    private record ValidatedAccount(String username, String displayName, byte[] salt, KdfParams kdf) {
+    }
+
+    private ValidatedAccount validate(String rawUsername, String rawDisplayName, String saltText, int iterations,
+                                      int memoryKiB, int parallelism, int version, String authKeyText) {
+        String username = UsernameNormalizer.normalize(rawUsername).orElseThrow(ApiException::badRequest);
+
+        String displayName = rawDisplayName == null ? "" : rawDisplayName.trim();
+        if (displayName.isEmpty()) {
+            displayName = username;
+        }
+        if (displayName.length() > MAX_DISPLAY_NAME || displayName.codePoints().anyMatch(Character::isISOControl)) {
+            throw ApiException.badRequest();
+        }
+
+        KdfParams requested = new KdfParams(version, iterations, memoryKiB, parallelism);
+        if (!requested.equals(kdfProfiles.defaults())) {
+            throw ApiException.badRequest();
+        }
+        byte[] salt = decodeFixed(saltText, 16).orElseThrow(ApiException::badRequest);
+        byte[] authKey = decodeFixed(authKeyText, 32).orElseThrow(ApiException::badRequest);
+        Arrays.fill(authKey, (byte) 0); // only the shape is checked here; the text is hashed later
+        return new ValidatedAccount(username, displayName, salt, requested);
+    }
+
+    private static Optional<byte[]> decodeFixed(String text, int expectedBytes) {
+        if (text == null || text.length() > 64) {
+            return Optional.empty();
+        }
+        try {
+            byte[] decoded = Base64.getUrlDecoder().decode(text);
+            return decoded.length == expectedBytes ? Optional.of(decoded) : Optional.empty();
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static void throttle(SlidingWindowLimiter.Decision decision) {
+        if (!decision.allowed()) {
+            throw ApiException.rateLimited(decision.retryAfterSeconds());
+        }
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MILLIS);
+    }
+}

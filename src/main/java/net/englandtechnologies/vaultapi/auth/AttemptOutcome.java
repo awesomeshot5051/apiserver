@@ -1,0 +1,14 @@
+package net.englandtechnologies.vaultapi.auth;
+
+/**
+ * Result recorded in login_attempts. Only the audit table sees the real reason. The client
+ * always gets the same generic failure for everything except SUCCESS and RATE_LIMITED.
+ */
+public enum AttemptOutcome {
+    SUCCESS,
+    BAD_CREDENTIALS,
+    UNKNOWN_USER,
+    DISABLED,
+    LOCKED,
+    RATE_LIMITED
+}

@@ -1,0 +1,99 @@
+package net.englandtechnologies.vaultapi.web;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * An error that is safe to send to the client. The code is a short fixed string, never text
+ * built from request data or internal details.
+ */
+public final class ApiException extends RuntimeException {
+
+    private static final long serialVersionUID = 1L;
+
+    private final HttpStatus status;
+    private final String code;
+    private final long retryAfterSeconds;
+
+    private ApiException(HttpStatus status, String code, long retryAfterSeconds) {
+        // No message and no stack trace: these are expected control-flow errors.
+        super(code, null, false, false);
+        this.status = status;
+        this.code = code;
+        this.retryAfterSeconds = retryAfterSeconds;
+    }
+
+    public static ApiException badRequest() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "bad_request", 0);
+    }
+
+    /**
+     * Used for unknown user, wrong password, disabled account and locked account alike,
+     * so the response never reveals which one it was.
+     */
+    public static ApiException invalidCredentials() {
+        return new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", 0);
+    }
+
+    public static ApiException invalidSession() {
+        return new ApiException(HttpStatus.UNAUTHORIZED, "invalid_session", 0);
+    }
+
+    public static ApiException rateLimited(long retryAfterSeconds) {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "rate_limited", retryAfterSeconds);
+    }
+
+    /**
+     * The caller is signed in but may not do this.
+     */
+    public static ApiException forbidden() {
+        return new ApiException(HttpStatus.FORBIDDEN, "forbidden", 0);
+    }
+
+    /**
+     * A SuperAdmin already exists.
+     */
+    public static ApiException setupClosed() {
+        return new ApiException(HttpStatus.CONFLICT, "setup_closed", 0);
+    }
+
+    /**
+     * A custom permission with that name already exists.
+     */
+    public static ApiException permissionExists() {
+        return new ApiException(HttpStatus.CONFLICT, "permission_exists", 0);
+    }
+
+    /**
+     * A custom permission set with that name already exists (or the name is reserved).
+     */
+    public static ApiException templateExists() {
+        return new ApiException(HttpStatus.CONFLICT, "template_exists", 0);
+    }
+
+    /**
+     * Self-registration is switched off (or full).
+     */
+    public static ApiException registrationClosed() {
+        return new ApiException(HttpStatus.FORBIDDEN, "registration_closed", 0);
+    }
+
+    public static ApiException usernameTaken() {
+        return new ApiException(HttpStatus.CONFLICT, "username_taken", 0);
+    }
+
+    public static ApiException unavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable", 0);
+    }
+
+    public HttpStatus status() {
+        return status;
+    }
+
+    public String code() {
+        return code;
+    }
+
+    public long retryAfterSeconds() {
+        return retryAfterSeconds;
+    }
+}

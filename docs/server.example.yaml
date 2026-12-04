@@ -1,0 +1,51 @@
+# Example /etc/etvaultguard/server.yaml, the file the API reads its secrets from.
+# Copy it to the server and replace every CHANGE_ME, and set permissions so only the service
+# account can read it:   chown etvg-api:etvg-api server.yaml && chmod 600 server.yaml
+# NEVER commit the real file. The repo's .gitignore already excludes server.yaml.
+
+vault:
+  database:
+    # sslMode=verify-full checks the database server's certificate and host name.
+    # serverSslCert is the CA certificate (or the server certificate) that signed it.
+    # If the certificate does not contain the host name you connect to, use sslMode=verify-ca.
+    url: "jdbc:mariadb://db.example.internal:3306/etvaultguard?sslMode=verify-full&serverSslCert=/etc/etvaultguard/db-tls/ca-cert.pem&keyStore=/etc/etvaultguard/db-tls/prod-client.p12&keyStorePassword=CHANGE_ME_KEYSTORE_PASS&keyStoreType=PKCS12"
+    username: etvg_api
+    password: ""
+
+  migrate:
+    # Used only by "java -jar etvaultguard-api.jar migrate". The running service never uses it.
+    url: "jdbc:mariadb://db.example.internal:3306/etvaultguard?sslMode=verify-full&serverSslCert=/etc/etvaultguard/db-tls/ca-cert.pem&keyStore=/etc/etvaultguard/db-tls/prod-migrate.p12&keyStorePassword=CHANGE_ME_MIGRATE_KEYSTORE_PASS&keyStoreType=PKCS12"
+    username: etvg_migrate
+    password: ""
+
+  security:
+    # At least 32 random bytes, base64 text. Create one with:  openssl rand -base64 48
+    # Keep it stable. Changing it changes the fake salts shown for unknown usernames and the
+    # hashes in login_attempts.username_hash, so old audit rows no longer match new ones.
+    server-secret: "CHANGE_ME"
+
+  # Behind a tunnel or reverse proxy every request arrives from the tunnel process, so without this every
+  # user would share one rate-limit bucket. List the address(es) the tunnel connects FROM (for
+  # a tunnel on the same machine: 127.0.0.1 and ::1). Only requests from these peers are
+  # believed when they carry a CF-Connecting-IP header; anyone else's header is ignored.
+  # Leave it out entirely if nothing sits in front of the server.
+  # proxy:
+  #   trusted-addresses: ["127.0.0.1", "::1"]   # IPs or CIDR ranges, for example 10.0.0.0/8
+  #   client-ip-header: CF-Connecting-IP
+
+  # Optional overrides. The values shown are the defaults.
+  # kdf:                       # Argon2id parameters given to clients for NEW accounts
+  #   iterations: 3
+  #   memory-kib: 65536
+  #   parallelism: 4
+  # session:
+  #   idle-timeout: 15m
+  #   absolute-lifetime: 12h
+  # limits:
+  #   login-per-ip-per-minute: 20
+  #   max-failed-attempts: 5
+  #   failure-window: 15m
+  #   lockout-minutes: [5, 15, 30, 60]
+
+# server:
+#   port: 8443

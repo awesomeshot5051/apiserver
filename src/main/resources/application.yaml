@@ -1,0 +1,53 @@
+# Non-secret defaults only. Secrets and per-server values go in server.yaml, which lives
+# outside the repo (default /etc/etvaultguard/server.yaml). See docs/DEPLOY.md and
+# docs/server.example.yaml.
+spring:
+  application:
+    name: etvaultguard-api
+  config:
+    import: "optional:file:${VAULT_CONFIG_DIR:/etc/etvaultguard}/server.yaml"
+  main:
+    banner-mode: "off"
+  flyway:
+    # Migrations are run by "java -jar etvaultguard-api.jar migrate", never at web startup,
+    # because the web service account has no DDL rights.
+    enabled: false
+  web:
+    resources:
+      add-mappings: false
+    error:
+      include-message: never
+      include-stacktrace: never
+      include-binding-errors: never
+      whitelabel:
+        enabled: false
+  ssl:
+    bundle:
+      pem:
+        api-tls:
+          # Pick up a renewed certificate without restarting the service.
+          reload-on-update: true
+          options:
+            enabled-protocols: TLSv1.3,TLSv1.2
+          keystore:
+            certificate: "file:${VAULT_TLS_DIR:/etc/etvaultguard/tls}/fullchain.pem"
+            private-key: "file:${VAULT_TLS_DIR:/etc/etvaultguard/tls}/privkey.pem"
+
+server:
+  port: 8443
+  # Listen on loopback only, in dev and prod. A Cloudflare tunnel (cloudflared) on this
+  # machine is the only thing that reaches the server from outside.
+  address: 127.0.0.1
+  # HTTPS is always on. If the certificate cannot be loaded, the server refuses to start
+  # instead of falling back to plain HTTP.
+  ssl:
+    enabled: true
+    bundle: api-tls
+  # There is no reverse proxy, so client addresses come straight from the socket and
+  # X-Forwarded-For is never trusted.
+  forward-headers-strategy: none
+  server-header: ""
+
+logging:
+  level:
+    root: INFO

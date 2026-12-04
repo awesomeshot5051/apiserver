@@ -1,0 +1,78 @@
+package net.englandtechnologies.vaultapi.auth;
+
+import net.englandtechnologies.vaultapi.config.VaultProperties;
+import org.springframework.stereotype.Component;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import java.util.Base64;
+
+/**
+ * Keys derived from the one configured server secret. Each purpose gets its own subkey, so a
+ * value computed for one purpose can never be reused for another.
+ */
+@Component
+public class ServerSecrets {
+
+    private final byte[] usernameHashKey;
+    private final byte[] fakeSaltKey;
+    private final byte[] fakeProfileKey;
+
+    public ServerSecrets(VaultProperties properties) {
+        String configured = properties.security().serverSecret();
+        if (configured == null || configured.isBlank()) {
+            throw new IllegalStateException("Missing required setting: vault.security.server-secret");
+        }
+        byte[] master;
+        try {
+            master = Base64.getDecoder().decode(configured.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("vault.security.server-secret must be base64 text");
+        }
+        if (master.length < 32) {
+            throw new IllegalStateException("vault.security.server-secret must decode to at least 32 bytes");
+        }
+        this.usernameHashKey = hmac(master, "etvg-subkey-v1:attempt-username");
+        this.fakeSaltKey = hmac(master, "etvg-subkey-v1:prelogin-salt");
+        this.fakeProfileKey = hmac(master, "etvg-subkey-v1:prelogin-profile");
+        Arrays.fill(master, (byte) 0);
+    }
+
+    /**
+     * Keyed hash of a canonical username, stored in login_attempts instead of the name itself,
+     * so that table is not a list of valid or guessed usernames.
+     */
+    public byte[] usernameHash(String canonicalUsername) {
+        return hmac(usernameHashKey, canonicalUsername);
+    }
+
+    /**
+     * The 16-byte salt returned for a username that does not exist. It is a pure function of
+     * the name, so asking twice gives the same answer, exactly like a real account.
+     */
+    public byte[] fakeSalt(String canonicalUsername) {
+        return Arrays.copyOf(hmac(fakeSaltKey, canonicalUsername), 16);
+    }
+
+    /**
+     * A stable pseudo-random number for a username, used to choose which existing parameter
+     * set a fake response shows.
+     */
+    public int fakeProfileIndex(String canonicalUsername) {
+        byte[] h = hmac(fakeProfileKey, canonicalUsername);
+        return ((h[0] & 0x7f) << 24) | ((h[1] & 0xff) << 16) | ((h[2] & 0xff) << 8) | (h[3] & 0xff);
+    }
+
+    private static byte[] hmac(byte[] key, String data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            return mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 unavailable", e);
+        }
+    }
+}

@@ -1,0 +1,42 @@
+### Gradle ###
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+### Secrets and server-side config. Never commit these. ###
+server.yaml
+application-local.yaml
+application-local.properties
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.key
+*.bak
+.env
+.env.*
+secrets/
+
+### Logs ###
+*.log
+# Only a logs folder at the top of the repo. An unanchored "logs/" also matched the Java
+# packages called "logs", which hid real source files from Git.
+/logs/
+
+### IntelliJ IDEA ###
+# IDE project files hold local paths, server addresses and database connections, so none of them are published.
+.idea/
+.run/
+*.iml
+*.iws
+out/
+
+### Other ###
+.DS_Store
+.vscode/
+
+### Local deployment (names the production server and key) ###
+deploy.gradle
+
+docs/CLAUDE.md
