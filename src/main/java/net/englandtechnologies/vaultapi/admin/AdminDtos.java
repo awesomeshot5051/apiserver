@@ -19,7 +19,21 @@ public final class AdminDtos {
      * @param lastLoginAt  epoch milliseconds, or null if never or if the caller may not see it
      */
     public record UserSummary(String id, String username, String displayName, String role, String status,
-                              Long lastLoginAt) {
+                              Long lastLoginAt, boolean mfaRequired, boolean mfaEnabled) {
+    }
+
+    /** @param required whether an administrator requires a second factor of this account */
+    public record MfaRequirementRequest(Boolean required) {
+    }
+
+    /**
+     * @param requiredFor          NONE, ADMINS (admins and the SuperAdmin) or ALL
+     * @param passkeyLoginAllowed  accounts may choose to sign in with a passkey instead of the password
+     */
+    public record MfaPolicyRequest(String requiredFor, Boolean passkeyLoginAllowed) {
+    }
+
+    public record MfaPolicyResponse(boolean ok, String requiredFor, boolean passkeyLoginAllowed) {
     }
 
     public record UserListResponse(boolean ok, List<UserSummary> users) {

@@ -20,14 +20,17 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
     private final ObjectProvider<MigrateCommand> migrate;
     private final ObjectProvider<CreateUserCommand> createUser;
     private final ObjectProvider<CreateSuperAdminCommand> createSuperAdmin;
+    private final ObjectProvider<ResetMfaCommand> resetMfa;
 
     private volatile int exitCode = 0;
 
     public CliRunner(ObjectProvider<MigrateCommand> migrate, ObjectProvider<CreateUserCommand> createUser,
-                     ObjectProvider<CreateSuperAdminCommand> createSuperAdmin) {
+                     ObjectProvider<CreateSuperAdminCommand> createSuperAdmin,
+                     ObjectProvider<ResetMfaCommand> resetMfa) {
         this.migrate = migrate;
         this.createUser = createUser;
         this.createSuperAdmin = createSuperAdmin;
+        this.resetMfa = resetMfa;
     }
 
     @Override
@@ -42,6 +45,7 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
                 case "migrate" -> exitCode = migrate.getObject().run();
                 case "create-user" -> exitCode = createUser.getObject().run(args);
                 case "create-superadmin" -> exitCode = createSuperAdmin.getObject().run();
+                case "reset-mfa" -> exitCode = resetMfa.getObject().run(args);
                 default -> {
                     System.err.println("Unknown command: " + command);
                     printUsage();
@@ -78,6 +82,7 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
                   java -jar etvaultguard-api.jar migrate               apply database migrations
                   java -jar etvaultguard-api.jar create-superadmin     create the one SuperAdmin (asks for username and password)
                   java -jar etvaultguard-api.jar create-user --username=NAME [--display-name=TEXT] [--template=user|admin]
+                  java -jar etvaultguard-api.jar reset-mfa --username=NAME   remove an account's second factors (lost device)
                 """);
     }
 }

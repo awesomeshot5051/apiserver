@@ -1,13 +1,11 @@
 package net.englandtechnologies.vaultapi.auth;
 
 import net.englandtechnologies.vaultapi.access.PolicyEngine;
-import net.englandtechnologies.vaultapi.accounts.AccountRepository;
 import net.englandtechnologies.vaultapi.admin.SystemSettingsRepository;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.KeepaliveResponse;
-import net.englandtechnologies.vaultapi.auth.AuthDtos.LoginResponse;
+import net.englandtechnologies.vaultapi.auth.AuthDtos.LoginOutcome;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.OkResponse;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.PreloginResponse;
-import net.englandtechnologies.vaultapi.auth.AuthDtos.UserInfo;
 import net.englandtechnologies.vaultapi.config.VaultProperties;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
@@ -18,7 +16,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -60,19 +57,21 @@ public class AuthService {
     private final ServerSecrets secrets;
     private final KdfProfileCache kdfProfiles;
     private final PolicyEngine policies;
-    private final AccountRepository accounts;
+    private final SessionIssuer issuer;
+    private final MfaLoginGate mfaGate;
+    private final MfaPolicy mfaPolicy;
     private final SystemSettingsRepository settings;
     private final RateLimiters limiters;
     private final VaultProperties.Session sessionConfig;
     private final Clock clock;
-    private final SecureRandom random;
     private final TransactionTemplate tx;
 
     public AuthService(UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                        ServerHasher hasher, ServerSecrets secrets, KdfProfileCache kdfProfiles,
-                       PolicyEngine policies, AccountRepository accounts, SystemSettingsRepository settings,
-                       RateLimiters limiters, VaultProperties properties,
-                       Clock clock, SecureRandom random, TransactionTemplate tx) {
+                       PolicyEngine policies,
+                       SessionIssuer issuer, MfaLoginGate mfaGate, MfaPolicy mfaPolicy,
+                       SystemSettingsRepository settings, RateLimiters limiters, VaultProperties properties,
+                       Clock clock, TransactionTemplate tx) {
         this.users = users;
         this.sessions = sessions;
         this.attempts = attempts;
@@ -80,12 +79,13 @@ public class AuthService {
         this.secrets = secrets;
         this.kdfProfiles = kdfProfiles;
         this.policies = policies;
-        this.accounts = accounts;
+        this.issuer = issuer;
+        this.mfaGate = mfaGate;
+        this.mfaPolicy = mfaPolicy;
         this.settings = settings;
         this.limiters = limiters;
         this.sessionConfig = properties.session();
         this.clock = clock;
-        this.random = random;
         this.tx = tx;
     }
 
@@ -117,7 +117,7 @@ public class AuthService {
 
     // ------------------------------------------------------------------ login
 
-    public LoginResponse login(String rawUsername, String authKeyText, String remoteAddress) {
+    public LoginOutcome login(String rawUsername, String authKeyText, String remoteAddress) {
         String ip = ClientAddress.forStorage(remoteAddress);
         Optional<String> normalized = UsernameNormalizer.normalize(rawUsername);
         LocalDateTime now = now();
@@ -142,7 +142,10 @@ public class AuthService {
 
         // 3. Exactly one Argon2id verification, real or dummy.
         Optional<UserRow> found = users.findByUsername(username);
-        boolean eligible = found.isPresent() && found.get().isActive() && !found.get().isLocked(now);
+        // An account that signs in with a passkey does not sign in with the password: it is treated like a
+        // disabled one, so the answer is the same as for a wrong password and nothing is revealed.
+        boolean passwordless = found.isPresent() && found.get().passkeyLogin() && settings.passkeyLoginAllowed();
+        boolean eligible = found.isPresent() && found.get().isActive() && !found.get().isLocked(now) && !passwordless;
         String hashToCheck = eligible ? found.get().authHash() : hasher.dummyHash();
         boolean matches = hasher.verify(authKeyText, hashToCheck);
 
@@ -153,7 +156,7 @@ public class AuthService {
             throw ApiException.invalidCredentials();
         }
         UserRow user = found.get();
-        if (!user.isActive()) {
+        if (!user.isActive() || passwordless) {
             attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.DISABLED, now);
             throw ApiException.invalidCredentials();
         }
@@ -172,22 +175,21 @@ public class AuthService {
             throw ApiException.invalidCredentials();
         }
 
-        // 4. Success.
+        // 4. The key is right. With a second factor on the account the person is not signed in yet: the
+        // failure counters stay as they are (so guessing the second factor is limited like guessing the
+        // password) and a short-lived challenge is handed out instead of a session.
         String upgradedHash = hasher.needsRehash(user.authHash()) ? hasher.hash(authKeyText) : null;
-        users.recordSuccess(user.id(), now, upgradedHash);
+        Optional<AuthDtos.MfaRequiredResponse> challenge = mfaGate.challengeFor(user.id(), ip, now);
+        if (challenge.isPresent()) {
+            if (upgradedHash != null) {
+                users.replaceAuthHash(user.id(), upgradedHash);
+            }
+            log.info("Password accepted for {} from {}, second factor required", username, ip);
+            return challenge.get();
+        }
 
-        String token = newToken();
-        LocalDateTime idleExpires = now.plus(sessionConfig.idleTimeout());
-        LocalDateTime absoluteExpires = now.plus(sessionConfig.absoluteLifetime());
-        sessions.insert(sha256(token), user.id(), now, min(idleExpires, absoluteExpires), absoluteExpires, ip);
-        attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.SUCCESS, now);
-        log.info("Login succeeded for {} from {}", username, ip);
-
-        return new LoginResponse(true, token, epochMillis(absoluteExpires), idleSeconds(),
-                new UserInfo(user.id(), user.username(), user.displayName(),
-                        user.mustChangePassword() || settings.passwordExpired(user.id(), now),
-                        accounts.roleOf(user.id()).name()),
-                policies.allowedActions(user.id()));
+        // 5. Success.
+        return issuer.issue(user, ip, usernameHash, upgradedHash, now);
     }
 
     // ------------------------------------------------------------------ keepalive and logout
@@ -235,6 +237,20 @@ public class AuthService {
      *                      its account is disabled or gone
      */
     public AuthenticatedSession authenticateSession(String authorizationHeader) {
+        AuthenticatedSession session = authenticateForSecuritySetup(authorizationHeader);
+        // An account that must have a second factor and has none may only set one up. A switched session is
+        // the SuperAdmin acting as someone else, so the rule is the SuperAdmin's, not the target's.
+        if (!session.isImpersonated() && mfaPolicy.setupRequired(users.findById(session.userId()).orElseThrow(ApiException::invalidSession))) {
+            throw ApiException.mfaSetupRequired();
+        }
+        return session;
+    }
+
+    /**
+     * Like {@link #authenticateSession(String)} but without the second-factor rule. For the calls an account
+     * needs in order to satisfy it: security settings, email, and changing the password.
+     */
+    public AuthenticatedSession authenticateForSecuritySetup(String authorizationHeader) {
         byte[] tokenHash = tokenHashFrom(authorizationHeader);
         SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now())
                 .orElseThrow(ApiException::invalidSession);
@@ -279,12 +295,6 @@ public class AuthService {
             throw ApiException.invalidSession();
         }
         return sha256(token);
-    }
-
-    private String newToken() {
-        byte[] bytes = new byte[TOKEN_BYTES];
-        random.nextBytes(bytes);
-        return encode(bytes);
     }
 
     private static Optional<byte[]> decodeFixed(String text, int expectedBytes) {

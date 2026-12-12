@@ -40,3 +40,7 @@ out/
 deploy.gradle
 
 docs/CLAUDE.md
+
+### Third-party API keys (Resend). Never commit. ###
+.rsendapikey*
+*apikey*

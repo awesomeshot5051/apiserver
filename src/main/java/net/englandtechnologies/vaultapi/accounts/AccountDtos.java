@@ -23,10 +23,11 @@ public final class AccountDtos {
      * @param status  {@code ACTIVE} or {@code DISABLED}; omitted means ACTIVE
      * @param salt    base64url, 16 random bytes chosen by the client
      * @param authKey base64url, 32 bytes, derived on the client
+     * @param email   optional here; the account can add one later
      */
     public record CreateUserRequest(String role, String status, String username, String displayName, String salt,
                                     int iterations, int memoryKiB, int parallelism, int version,
-                                    String authKey) {
+                                    String authKey, String email) {
     }
 
     /**
@@ -43,9 +44,10 @@ public final class AccountDtos {
 
     /**
      * Self-registration. There is deliberately no role: a self-registered account is always a standard user.
+     * The email address is required: it is how the person can be reached later (verification, password reset).
      */
     public record RegisterRequest(String username, String displayName, String salt, int iterations, int memoryKiB,
-                                  int parallelism, int version, String authKey) {
+                                  int parallelism, int version, String authKey, String email) {
     }
 
     /**
@@ -57,9 +59,11 @@ public final class AccountDtos {
     /**
      * @param mode   DISABLED, APPROVAL or OPEN
      * @param policy the password policy the client enforces when the user picks a password
+     * @param passkeyLogin the sign-in screen may offer "Sign in with a passkey" 
      */
     public record RegistrationStatusResponse(boolean ok, String mode,
-                                             net.englandtechnologies.vaultapi.admin.AdminDtos.PasswordPolicy policy) {
+                                             net.englandtechnologies.vaultapi.admin.AdminDtos.PasswordPolicy policy,
+                                             boolean passkeyLogin) {
     }
 
     public record CreatedUser(String id, String username, String displayName, String role) {

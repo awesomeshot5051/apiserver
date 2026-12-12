@@ -30,9 +30,9 @@ class RegistrationGlobalLimitIT extends IntegrationTest {
         admin.put("/v1/system/registration", admin.token("root"), "{\"mode\":\"OPEN\"}");
         for (String name : new String[]{"first", "second"}) {
             Api from = new Api(mvc, accounts, hasher).from(Api.freshAddress());
-            assertEquals(200, from.status(from.post("/v1/register", null, from.newAccountJson("", name, name + "-password-123"))));
+            assertEquals(200, from.status(from.post("/v1/register", null, from.registerJson(name, name + "-password-123"))));
         }
         Api another = new Api(mvc, accounts, hasher).from(Api.freshAddress());
-        assertEquals(429, another.status(another.post("/v1/register", null, another.newAccountJson("", "third", "third-password-123"))));
+        assertEquals(429, another.status(another.post("/v1/register", null, another.registerJson("third", "third-password-123"))));
     }
 }

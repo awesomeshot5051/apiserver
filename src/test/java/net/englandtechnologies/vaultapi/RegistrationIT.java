@@ -45,7 +45,7 @@ class RegistrationIT extends IntegrationTest {
     }
 
     private MvcResult register(String username, String password) {
-        return api.post("/v1/register", null, api.newAccountJson("", username, password));
+        return api.post("/v1/register", null, api.registerJson(username, password));
     }
 
     private String status(String username) {
@@ -111,7 +111,7 @@ class RegistrationIT extends IntegrationTest {
     @Test
     void aRoleInTheRequestIsIgnoredSoRegistrationNeverMakesAnAdmin() {
         setMode(root, "OPEN");
-        String body = api.newAccountJson("\"role\":\"ADMIN\",\"template\":\"admin\",", "sneaky", "sneaky-password-123");
+        String body = api.newAccountJson("\"role\":\"ADMIN\",\"template\":\"admin\",\"email\":\"sneaky@example.com\",", "sneaky", "sneaky-password-123");
         assertEquals(200, api.status(api.post("/v1/register", null, body)));
         assertEquals("USER", api.body(api.loginResult("sneaky", "sneaky-password-123")).path("user").path("role").asString());
         assertEquals("0", TestDatabase.query("SELECT COUNT(*) FROM system_owner so JOIN users u ON u.id=so.user_id WHERE u.username='sneaky'").getFirst());
@@ -195,7 +195,7 @@ class RegistrationIT extends IntegrationTest {
     @Test
     void weakKeyDerivationSettingsAndMalformedFieldsAreRefused() {
         setMode(root, "OPEN");
-        String good = api.newAccountJson("", "newcomer", "newcomer-password-1");
+        String good = api.registerJson("newcomer", "newcomer-password-1");
         assertEquals(400, api.status(api.post("/v1/register", null, good.replace("\"iterations\":1", "\"iterations\":3"))));
         assertEquals(400, api.status(api.post("/v1/register", null, good.replaceAll("\"salt\":\"[^\"]+\"", "\"salt\":\"AAEC\""))));
         assertEquals(400, api.status(api.post("/v1/register", null, good.replaceAll("\"authKey\":\"[^\"]+\"", "\"authKey\":\"short\""))));
@@ -206,7 +206,7 @@ class RegistrationIT extends IntegrationTest {
     @Test
     void theServerNeverSeesThePasswordOnlyAHashOfTheDerivedKey() {
         setMode(root, "OPEN");
-        String body = api.newAccountJson("", "newcomer", "newcomer-password-1");
+        String body = api.registerJson("newcomer", "newcomer-password-1");
         api.post("/v1/register", null, body);
         String stored = TestDatabase.query("SELECT auth_hash FROM users WHERE username='newcomer'").getFirst();
         assertTrue(stored.startsWith("$argon2id$"));

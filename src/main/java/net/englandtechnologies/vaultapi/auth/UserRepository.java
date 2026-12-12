@@ -21,7 +21,7 @@ public class UserRepository {
 
     private static final String SELECT_COLUMNS =
             "SELECT id, username, display_name, kdf_salt, kdf_version, kdf_iterations, kdf_memory_kib, "
-                    + "kdf_parallelism, auth_hash, status, must_change_password, locked_until FROM users ";
+                    + "kdf_parallelism, auth_hash, status, must_change_password, locked_until, mfa_required, passkey_login FROM users ";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -46,7 +46,8 @@ public class UserRepository {
                         rs.getString("auth_hash"),
                         rs.getString("status"),
                         rs.getBoolean("must_change_password"),
-                        rs.getObject("locked_until", LocalDateTime.class)))
+                        rs.getObject("locked_until", LocalDateTime.class),
+                        rs.getBoolean("mfa_required"), rs.getBoolean("passkey_login")))
                 .optional();
     }
 
@@ -63,7 +64,8 @@ public class UserRepository {
                         rs.getString("auth_hash"),
                         rs.getString("status"),
                         rs.getBoolean("must_change_password"),
-                        rs.getObject("locked_until", LocalDateTime.class)))
+                        rs.getObject("locked_until", LocalDateTime.class),
+                        rs.getBoolean("mfa_required"), rs.getBoolean("passkey_login")))
                 .optional();
     }
 
@@ -157,6 +159,13 @@ public class UserRepository {
                     .param(now).param(newAuthHash).param(now).param(userId)
                     .update();
         }
+    }
+
+    /**
+     * Replaces only the stored verifier hash (its parameters were out of date), leaving everything else alone.
+     */
+    public void replaceAuthHash(String userId, String newAuthHash) {
+        jdbc.sql("UPDATE users SET auth_hash = ? WHERE id = ?").param(newAuthHash).param(userId).update();
     }
 
     /**

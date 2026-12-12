@@ -10,8 +10,6 @@ vault:
     # If the certificate does not contain the host name you connect to, use sslMode=verify-ca.
     url: "jdbc:mariadb://db.example.internal:3306/etvaultguard?sslMode=verify-full&serverSslCert=/etc/etvaultguard/db-tls/ca-cert.pem&keyStore=/etc/etvaultguard/db-tls/prod-client.p12&keyStorePassword=CHANGE_ME_KEYSTORE_PASS&keyStoreType=PKCS12"
     username: etvg_api
-    password: ""
-
   migrate:
     # Used only by "java -jar etvaultguard-api.jar migrate". The running service never uses it.
     url: "jdbc:mariadb://db.example.internal:3306/etvaultguard?sslMode=verify-full&serverSslCert=/etc/etvaultguard/db-tls/ca-cert.pem&keyStore=/etc/etvaultguard/db-tls/prod-migrate.p12&keyStorePassword=CHANGE_ME_MIGRATE_KEYSTORE_PASS&keyStoreType=PKCS12"
@@ -32,6 +30,22 @@ vault:
   # proxy:
   #   trusted-addresses: ["127.0.0.1", "::1"]   # IPs or CIDR ranges, for example 10.0.0.0/8
   #   client-ip-header: CF-Connecting-IP
+
+  # Mail (verification codes now, password reset later) through Resend, which has a free tier. Optional: with
+  # enabled false nothing is ever sent. The API key is NOT put in this file. Save it alone in a file readable
+  # only by the service account (chmod 600) and name the file here. The sender's domain must be verified in Resend.
+  # email:
+  #   enabled: true
+  #   from: "ETVaultGuard <noreply@etvg.englandtechnologies.net>"   # the default
+  #   api-key-file: /etc/etvaultguard/resend.key
+
+  # Passkeys. A passkey is bound to the public web address of this API, so these must be the host name people
+  # reach it at (the Cloudflare tunnel's host name), not localhost. Without them passkeys are switched off and
+  # everything else works. For local testing use rp-id: localhost and origin: https://localhost:8443.
+  # webauthn:
+  #   rp-id: api.englandtechnologies.net
+  #   origin: https://api.englandtechnologies.net
+  #   rp-name: ETVaultGuard
 
   # Optional overrides. The values shown are the defaults.
   # kdf:                       # Argon2id parameters given to clients for NEW accounts

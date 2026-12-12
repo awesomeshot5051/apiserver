@@ -81,6 +81,20 @@ public final class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.CONFLICT, "username_taken", 0);
     }
 
+    /**
+     * Another account already uses this email address.
+     */
+    public static ApiException emailTaken() {
+        return new ApiException(HttpStatus.CONFLICT, "email_taken", 0);
+    }
+
+    /**
+     * A second factor is required of this account and it has none: only setting one up is allowed.
+     */
+    public static ApiException mfaSetupRequired() {
+        return new ApiException(HttpStatus.FORBIDDEN, "mfa_setup_required", 0);
+    }
+
     public static ApiException unavailable() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable", 0);
     }

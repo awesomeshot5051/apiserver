@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ETVaultGuard passkey</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #14161a; color: #e8eaed; display: flex; min-height: 100vh;
+         align-items: center; justify-content: center; margin: 0; }
+  main { max-width: 26rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  p { line-height: 1.5; color: #b8bcc4; }
+  button { font-size: 1rem; padding: .7rem 1.6rem; border: 0; border-radius: .4rem; background: #3b82f6; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status.ok { color: #6ee7a0; }
+  #status.error { color: #ff8a8a; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">ETVaultGuard</h1>
+  <p id="lead">Checking this link...</p>
+  <p><button id="go" disabled>Continue</button></p>
+  <p id="status" role="status"></p>
+</main>
+<script src="/v1/web/passkey.js"></script>
+</body>
+</html>

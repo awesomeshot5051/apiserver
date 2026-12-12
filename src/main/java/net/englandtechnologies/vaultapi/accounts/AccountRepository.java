@@ -89,15 +89,17 @@ public class AccountRepository {
         try {
             jdbc.sql("INSERT INTO users (id, username, display_name, kdf_salt, kdf_version, kdf_iterations, "
                             + "kdf_memory_kib, kdf_parallelism, auth_hash, status, must_change_password, "
-                            + "failed_attempts, lockout_count, password_changed_at, created_at, updated_at) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)")
+                            + "failed_attempts, lockout_count, password_changed_at, created_at, updated_at, email) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)")
                     .param(a.id()).param(a.username()).param(a.displayName()).param(a.salt())
                     .param(a.kdf().version()).param(a.kdf().iterations()).param(a.kdf().memoryKib())
                     .param(a.kdf().parallelism()).param(a.authHash()).param(a.status()).param(a.mustChangePassword())
                     .param(now).param(now).param(now)
+                    .param(a.email() == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARCHAR, null) : a.email())
                     .update();
         } catch (DuplicateKeyException e) {
-            throw ApiException.usernameTaken();
+            // Two unique keys can be hit: the username and the email address.
+            throw String.valueOf(e.getMessage()).contains("uq_users_email") ? ApiException.emailTaken() : ApiException.usernameTaken();
         }
         if (grantedBy == null) {
             jdbc.sql("INSERT INTO user_templates (user_id, template_id, granted_by, granted_at) VALUES (?, ?, NULL, ?)")
@@ -113,8 +115,16 @@ public class AccountRepository {
      *
      * @param authHash Argon2id hash of the client's derived auth key (never the password)
      * @param status   {@code ACTIVE} or {@code DISABLED}
+     * @param email    normalized address, or null
      */
     public record NewAccount(String id, String username, String displayName, byte[] salt, KdfParams kdf,
-                             String authHash, String status, boolean mustChangePassword) {
+                             String authHash, String status, boolean mustChangePassword, String email) {
+        /**
+         * An account without an email address.
+         */
+        public NewAccount(String id, String username, String displayName, byte[] salt, KdfParams kdf,
+                          String authHash, String status, boolean mustChangePassword) {
+            this(id, username, displayName, salt, kdf, authHash, status, mustChangePassword, null);
+        }
     }
 }

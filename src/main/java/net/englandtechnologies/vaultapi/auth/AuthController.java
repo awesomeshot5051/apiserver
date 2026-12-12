@@ -68,7 +68,7 @@ public class AuthController {
     }
 
     @PostMapping("/auth/login")
-    public LoginResponse login(@RequestBody LoginRequest body, HttpServletRequest request) {
+    public AuthDtos.LoginOutcome login(@RequestBody LoginRequest body, HttpServletRequest request) {
         return auth.login(body.username(), body.authKey(), clientIp.of(request));
     }
 

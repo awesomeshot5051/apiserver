@@ -71,6 +71,33 @@ public class SystemSettingsRepository {
         put("registration.mode", mode, updatedBy, now);
     }
 
+    /** Whose second factor is mandatory: nobody, admins and the SuperAdmin, or everybody. */
+    public static final java.util.Set<String> MFA_REQUIRED_FOR = java.util.Set.of("NONE", "ADMINS", "ALL");
+
+    /**
+     * @return NONE (the default), ADMINS or ALL
+     */
+    public String mfaRequiredFor() {
+        String value = jdbc.sql("SELECT setting_value FROM system_settings WHERE setting_key = 'mfa.required_for'")
+                .query(String.class).optional().orElse("NONE");
+        return MFA_REQUIRED_FOR.contains(value) ? value : "NONE";
+    }
+
+    /**
+     * @return whether accounts may sign in with a passkey alone (off by default)
+     */
+    public boolean passkeyLoginAllowed() {
+        return "true".equals(jdbc.sql("SELECT setting_value FROM system_settings WHERE setting_key = 'passkey.login_allowed'")
+                .query(String.class).optional().orElse("false"));
+    }
+
+    public void saveMfaSettings(String requiredFor, boolean passkeyLoginAllowed, String updatedBy, LocalDateTime now) {
+        tx.executeWithoutResult(status -> {
+            put("mfa.required_for", requiredFor, updatedBy, now);
+            put("passkey.login_allowed", Boolean.toString(passkeyLoginAllowed), updatedBy, now);
+        });
+    }
+
     /**
      * @return null if valid, otherwise a short reason the policy is not acceptable
      */

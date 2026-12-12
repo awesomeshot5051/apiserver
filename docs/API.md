@@ -1,6 +1,6 @@
 # API reference
 
-Protocol version: **v1** (paths start with `/v1`). Implemented by ETVaultGuard API server 2.0.0 and used by
+Protocol version: **v1** (paths start with `/v1`). Implemented by ETVaultGuard API server 3.0.0 and used by
 ETVaultGuard 10.0. The server implementation is authoritative; where this document and the server disagree, the
 document is wrong. The same text is kept in the ETVaultGuard client repository (`docs/API.md`).
 
@@ -26,6 +26,11 @@ document is wrong. The same text is kept in the ETVaultGuard client repository (
 | `GET /v1/health` | public | Liveness and database reachability |
 | `POST /v1/auth/prelogin` | public | Public Argon2 inputs for a username |
 | `POST /v1/auth/login` | public | Exchange the derived key for a session |
+| `POST /v1/auth/mfa/verify` | MFA token | Finish signing in with an authenticator code or a recovery code |
+| `POST /v1/auth/mfa/passkey/start` | MFA token | Start the passkey step of signing in |
+| `POST /v1/auth/mfa/passkey/poll` | MFA token | Ask whether the browser finished the passkey step |
+| `POST /v1/auth/passkey/start` | public | Start signing in with a passkey alone (10.8) |
+| `POST /v1/auth/passkey/poll` | poll token | Ask whether the browser finished |
 | `POST /v1/auth/keepalive` | session | Extend the session and refresh `allowedActions` |
 | `POST /v1/auth/logout` | session | End the session |
 | `POST /v1/auth/change-password` | session | Change the caller's password |
@@ -51,6 +56,22 @@ document is wrong. The same text is kept in the ETVaultGuard client repository (
 | `PUT /v1/system/policy` | SuperAdmin | Change the password policy |
 | `PUT /v1/system/registration` | SuperAdmin | Set the registration mode |
 | `POST /v1/admin/switch-user` | SuperAdmin | Start a session as another user |
+| `POST /v1/admin/users/{id}/mfa-reset` | session, `users.manage` | Remove a user's second factors |
+| `PUT /v1/admin/users/{id}/mfa-requirement` | session, `users.manage` | Require (or stop requiring) a second factor of a user |
+| `GET /v1/system/mfa-policy`, `PUT /v1/system/mfa-policy` | SuperAdmin | Whose second factor is mandatory; whether passkey sign-in is allowed |
+| `POST /v1/account/mfa/passwordless` | session + password | Sign in with a passkey instead of the password, or back |
+| `GET /v1/account/security` | session | Email, authenticator app, passkeys and recovery codes of the caller |
+| `POST /v1/account/mfa/totp/begin` | session + password | Create a secret for an authenticator app |
+| `POST /v1/account/mfa/totp/confirm` | session | Turn the authenticator app on with a code from it |
+| `POST /v1/account/mfa/totp/disable` | session + password | Turn the authenticator app off |
+| `POST /v1/account/mfa/recovery-codes` | session + password | Replace the recovery codes |
+| `POST /v1/account/mfa/passkeys/begin` | session + password | Start adding a passkey |
+| `POST /v1/account/mfa/passkeys/poll` | session | Ask whether the browser finished adding it |
+| `POST /v1/account/mfa/passkeys/{id}/delete` | session + password | Remove a passkey |
+| `POST /v1/account/email/change` | session + password | Set or change the email address |
+| `POST /v1/account/email/send-code` | session | Mail a new verification code |
+| `POST /v1/account/email/verify` | session | Verify the address with the mailed code |
+| `GET /v1/web/passkey/{ceremonyId}` and `.../options`, `POST .../finish`, `GET /v1/web/passkey.js` | ceremony id | The web page a passkey step happens on (section 10.4) |
 | `GET /v1/account/admins` | session | List admins a request can be sent to |
 | `POST /v1/account/deletion-request` | session | Ask admins to delete the caller's account |
 | `POST /v1/account/messages/take` | session | Return and mark read the caller's unread messages |
@@ -123,8 +144,14 @@ requesting absurd work: `kdf` equal to `argon2id`, a 16-byte salt, `iterations` 
 - The session also ends `idleTimeoutSeconds` after the last keepalive.
 - `username` is the canonical name. Clients need it to derive the key for a password change.
 - `role` is `USER`, `ADMIN` or `SUPERADMIN`. It is a hint for the interface; the server decides on every request.
+- `mfaSetupRequired` is true when a second factor is required of the account and it has none (10.7). The session works only for
+  setting one up until then.
 - `mustChangePassword` is true when the account is flagged (for example it was created by an admin) or when the password is
   older than the policy's expiration. Clients should require a password change before anything else.
+- When the account has a second factor, a correct key does not return a session. It returns
+  `{"ok":true,"mfaRequired":true,"mfaToken":"<43 characters>","expiresInSeconds":300,"methods":["totp","passkey","recovery"]}`
+  and the client finishes with one of the calls in section 10.1. `methods` lists what can be used now. No session exists
+  until then, and the failure counters are not cleared, so guessing the second factor is limited like guessing the password.
 - Unknown user, wrong key, disabled account, pending account and locked account all produce the same
   `401 invalid_credentials`. Exactly one Argon2 verification is performed for every attempt, against a dummy hash when the
   account is not eligible, so response time does not reveal which case occurred.
@@ -150,8 +177,12 @@ All account-creating requests carry the same fields:
 
 ```json
 {"username":"alice","displayName":"Alice","salt":"<22 chars>","iterations":3,"memoryKiB":65536,"parallelism":4,
- "version":1,"authKey":"<43 chars>"}
+ "version":1,"authKey":"<43 chars>","email":"alice@example.com"}
 ```
+
+`email` is required for self-registration (4.2) and optional when an admin creates an account (4.1). It is trimmed and
+lower-cased, must look like an address (one `@`, a dot in the domain, at most 254 characters), and is unique across accounts
+without regard to case (`409 email_taken`). Section 10.5 describes verifying it.
 
 The client fetches the parameters from `GET /v1/kdf/defaults`
 (`{"kdf":"argon2id","iterations":3,"memoryKiB":65536,"parallelism":4,"version":1}`), picks 16 random bytes as the salt
@@ -165,7 +196,7 @@ username, at most 100 characters). The server never sees the password, so passwo
 `POST /v1/users` takes the fields above plus `"role":"USER"` or `"role":"ADMIN"` and an optional
 `"status":"ACTIVE"` (default) or `"DISABLED"`. The caller needs `users.create`. Creating an `ADMIN` additionally requires
 the caller to be an admin or the SuperAdmin, even if a policy ever grants `users.create` to ordinary accounts.
-`SUPERADMIN` and any other role are rejected with `400`. The response is
+`SUPERADMIN` and any other role are rejected with `400`. An invalid `email` is rejected with `400`. The response is
 `{"ok":true,"user":{"id","username","displayName","role"}}`. The new account has `mustChangePassword` set, because its
 creator knows the first password.
 
@@ -182,8 +213,13 @@ Registration is off by default. The SuperAdmin selects a mode with `PUT /v1/syst
   admin receives a message. At most 200 accounts may wait at once (`403 registration_closed` beyond that).
 - `OPEN`: the account is `ACTIVE` immediately.
 
-`GET /v1/registration/status` (public) returns `{"ok":true,"mode":"APPROVAL","policy":{...}}`, where `policy` is the
-password policy (5.5) clients enforce on the chosen password. `POST /v1/register` takes the fields above without a role and
+Registration needs an `email` (`400` without a valid one, `409 email_taken` if another account has it). If the server can send
+mail (10.5), a six digit code is mailed to it. The account works at once (`ACTIVE`, or `PENDING` in `APPROVAL` mode); the person
+confirms the address inside the program after signing in, with the calls of 10.5.
+
+`GET /v1/registration/status` (public) returns `{"ok":true,"mode":"APPROVAL","policy":{...},"passkeyLogin":false}`, where `policy` is
+the password policy (5.5) clients enforce on the chosen password and `passkeyLogin` says whether the sign-in screen may offer a
+passkey button (10.8). `POST /v1/register` takes the fields above without a role and
 returns `{"ok":true,"status":"ACTIVE"}` or `{"ok":true,"status":"PENDING"}`. A self-registered account is always a standard
 user; a `role` in the request is ignored. `mustChangePassword` is not set, because the person chose the password. Names that
 resemble staff or the system (`admin`, `administrator`, `root`, `superadmin`, `system`, `support`, `security`, `owner`,
@@ -330,7 +366,9 @@ keepalive or 12 hours after login, whichever comes first. A token that is missin
 | 403 | `registration_closed` | Registration is off, or too many accounts are waiting |
 | 404 | `not_found` | Unknown path (an out-of-date server answers this for newer endpoints) |
 | 405 | `method_not_allowed` | Wrong HTTP method |
+| 403 | `mfa_setup_required` | A second factor is required of this account and it has none: only setting one up is allowed (10.7) |
 | 409 | `username_taken` | The username exists or is reserved |
+| 409 | `email_taken` | Another account uses that email address |
 | 409 | `template_exists` | A permission set with that name exists, or the name is reserved |
 | 409 | `permission_exists` | A permission with that name exists |
 | 411, 413 | `length_required`, `payload_too_large` | Request size rules |
@@ -354,12 +392,142 @@ any password hashing.
 | `kdf/defaults`, `registration/status` | 30 per minute |
 | Create user | 30 per minute |
 | Register | 5 per hour, and 30 per hour in total |
+| Second step of sign-in, changing a factor or the email address | counted with login |
+| Passkey polling, the passkey web page, `account/security` | 120 per minute (with keepalive) |
+| A new email code | once a minute per account |
 
 Account lockout: 5 failures in 15 minutes, then 5, 15, 30 and 60 minutes. Audit rows are kept for 30 days. The rate limiters
 are held in memory, so a restart clears them; account lockouts are stored in the database.
 
 ## 9. Compatibility
 
-Protocol v1 is served by API server 2.0.0 and used by ETVaultGuard 10.0. Earlier servers and clients used a different
+Protocol v1 is served by API server 3.0.0 and used by ETVaultGuard 11.0. Earlier servers and clients used a different
 protocol and database and are not compatible. A client that receives `404 not_found` for an endpoint it needs is talking to a
 server older than itself.
+
+## 10. Email, second factors and passkeys
+
+A second factor is something the person has, asked for after the key from the password was accepted. Three kinds exist, and
+an account can have any mix: an **authenticator app** (TOTP, RFC 6238: HMAC-SHA1, six digits, 30 seconds, so any authenticator
+app works), **passkeys** (WebAuthn), and **recovery codes** for when the others are lost. An account with no second factor
+signs in as before.
+
+### 10.1 Signing in
+
+After `POST /v1/auth/login` answers with `mfaRequired` (3.3), the client has `expiresInSeconds` (300) to finish:
+
+- `POST /v1/auth/mfa/verify` with `{"mfaToken":"...","method":"totp","code":"123456"}` or `"method":"recovery"` and a recovery
+  code (`xxxxx-xxxxx`, case and dashes ignored). The answer is a normal login response (3.3).
+- Passkey: `POST /v1/auth/mfa/passkey/start` with `{"mfaToken":"..."}` returns `{"ok":true,"ceremonyId":"...","url":"https://...",
+  "expiresInSeconds":300}`. The client opens `url` in the person's web browser (10.4) and calls
+  `POST /v1/auth/mfa/passkey/poll` with `{"mfaToken":"...","ceremonyId":"..."}` about every two seconds. The answer is
+  `{"ok":true,"status":"PENDING"}` until the browser has finished, then a normal login response. The session token goes to the
+  client that holds the MFA token, never to the browser.
+
+Rules: a wrong code, a wrong recovery code and a rejected passkey count as a failed login (same counter, same lockout as a wrong
+password, audit outcome `MFA_FAILED`). Five wrong tries destroy the MFA token. A missing, expired, used-up or made-up MFA token,
+and a disabled or locked account, all answer `401 invalid_credentials`. A TOTP time step is accepted once, and a recovery code
+works once. The clock window is the current step and one on either side.
+
+### 10.2 Managing factors
+
+All of these need a session that is not a switched session (`403` otherwise). Every change also needs the password again: the
+body carries `"currentAuthKey"`, the key derived from the current password as for a password change. A wrong one is
+`401 invalid_credentials` and counts as a failed login.
+
+- `GET /v1/account/security` returns `{"ok":true,"email":"..."|null,"emailVerified":false,"emailAvailable":true,"totpEnabled":false,
+  "recoveryCodesLeft":0,"passkeysAvailable":true,"passkeys":[{"id","name","createdAt","lastUsedAt"}]}`.
+- `POST /v1/account/mfa/totp/begin` `{"currentAuthKey"}` returns `{"ok":true,"secret":"<base32>","uri":"otpauth://totp/..."}`. The
+  secret does nothing yet. `400` if an authenticator app is already on.
+- `POST /v1/account/mfa/totp/confirm` `{"code"}` turns it on if the code is right (`400` if not) and returns
+  `{"ok":true,"recoveryCodes":[...]}`. The list is ten codes if the account had none, otherwise empty. The codes are shown once.
+- `POST /v1/account/mfa/totp/disable` `{"currentAuthKey"}`. If no other factor is left the recovery codes are deleted.
+- `POST /v1/account/mfa/recovery-codes` `{"currentAuthKey"}` returns ten new codes and invalidates the old ones. `400` if the
+  account has no second factor.
+- `POST /v1/account/mfa/passkeys/begin` `{"currentAuthKey","name"}` returns a ceremony as in 10.1 (`503 service_unavailable` if
+  the server has no passkey address, 10.6). At most ten passkeys; the name is 1 to 64 characters.
+- `POST /v1/account/mfa/passkeys/poll` `{"ceremonyId"}` returns `{"ok":true,"status":"PENDING|DONE|FAILED","passkey":{...},
+  "recoveryCodes":[...]}`; `recoveryCodes` is filled once, when this was the account's first second factor.
+- `POST /v1/account/mfa/passkeys/{id}/delete` `{"currentAuthKey"}`.
+
+An administrator with `users.manage` removes every second factor of a user who lost them with
+`POST /v1/admin/users/{id}/mfa-reset`. The usual protections apply: nobody resets the SuperAdmin or themselves, and only the
+SuperAdmin resets an admin. The password stays. On the server, `java -jar etvaultguard-api.jar reset-mfa --username=NAME` does
+the same for any account, including the SuperAdmin's.
+
+### 10.3 What the server stores
+
+The authenticator secret is encrypted with AES-256-GCM under a key derived from the server secret, bound to the account, so a
+copy of the database alone does not reveal it. Recovery codes and email codes are stored only as keyed hashes. Passkeys store
+the credential id and the public key. Changing the server secret makes stored authenticator secrets unreadable (the people
+affected need a reset).
+
+### 10.4 Passkeys and the web browser
+
+A desktop program cannot reach the platform's passkey store, but a web browser can, and that covers Apple Passwords, Google
+Password Manager, Windows Hello, a password manager's passkeys and security keys. So a passkey step happens in a browser:
+
+1. The client starts a ceremony (10.1 or 10.2) and opens the returned `https` address in the person's browser.
+2. The address is `https://<origin>/v1/web/passkey/<ceremonyId>`. It serves a fixed page and script (no inline script, a strict
+   Content Security Policy, `Referrer-Policy: no-referrer`) that fetch `GET .../options`, call `navigator.credentials`, and send the
+   result to `POST .../finish`. The server verifies it with the Yubico WebAuthn library (challenge, origin, relying party id,
+   signature, signature counter) and ends the ceremony.
+3. The client polls until it is done.
+
+The ceremony id is 256 random bits, stored only as a hash, valid five minutes, and finishes once. Passkeys are bound to the web
+address (10.6): the browser refuses to use one anywhere else. A passkey is a second factor after the password. It does not
+replace it, because the password also derives the key that will protect the person's data.
+
+### 10.5 Email
+
+`POST /v1/account/email/change` `{"currentAuthKey","email"}` sets or changes the address and clears its verified mark.
+`POST /v1/account/email/send-code` mails a six digit code to an address that is not verified (once a minute;
+`503 service_unavailable` if the server cannot send mail). `POST /v1/account/email/verify` `{"code"}` verifies it: a code is good
+for 30 minutes and five wrong tries. Verification is not needed to sign in. It exists so a later password reset can trust the
+address.
+
+Mail is sent through the Resend HTTP API from `vault.email.from` (default `ETVaultGuard <noreply@etvg.englandtechnologies.net>`, a
+sender whose domain must be verified in Resend). It is optional and off by default (`vault.email` in `server.yaml`). The API key is read
+from a file named in the configuration and is never logged.
+
+### 10.6 Server settings
+
+`vault.webauthn.rp-id` (the host name, for example `vault.example.com`) and `vault.webauthn.origin` (`https://vault.example.com`)
+must be the public address of the API, for example the Cloudflare tunnel's host name. Without them passkeys are off
+(`passkeysAvailable` is false). See `docs/server.example.yaml`.
+
+### 10.7 Requiring a second factor
+
+An administrator (`users.manage`) requires one of a user with `PUT /v1/admin/users/{id}/mfa-requirement` `{"required":true}`,
+with the usual protections (not the SuperAdmin, not oneself, an admin's account is the SuperAdmin's). The SuperAdmin can require
+it of a whole group with `PUT /v1/system/mfa-policy` `{"requiredFor":"NONE|ADMINS|ALL","passkeyLoginAllowed":false}` (`ADMINS`
+means admins and the SuperAdmin; `GET` returns the same two fields). The user list shows `mfaRequired` and `mfaEnabled` for each
+account.
+
+An account that must have a second factor and has none can still sign in, but the server answers `403 mfa_setup_required` to every
+call except these: keepalive and logout, the security calls of 10.2, the email calls of 10.5 and a password change. The rule is
+checked on every request, so it also applies to sessions that were already open when it was switched on, and it follows the
+person (the `mfaSetupRequired` flag of the login response is only a hint). A required factor cannot be removed: turning off the
+authenticator app, or deleting a passkey, is `403` when it would leave the account with none. A switched session is exempt, and the
+SuperAdmin's own `mfa-policy` calls always work, so the SuperAdmin cannot lock themselves out of the switch.
+
+### 10.8 Signing in with a passkey instead of the password
+
+Off by default. The SuperAdmin allows it (`passkeyLoginAllowed`), then each person chooses it for their own account with
+`POST /v1/account/mfa/passwordless` `{"currentAuthKey","enabled":true}`, which needs the password, the server's passkey address
+(10.6) and at least one passkey. From then on the account does not sign in with the password: a password attempt is the same
+`401 invalid_credentials` as any other refusal.
+
+1. `POST /v1/auth/passkey/start` (no body) returns `{"ok":true,"ceremonyId","url","pollToken","expiresInSeconds"}`. No username is
+   sent, so nothing reveals which accounts exist: the browser lists the person's passkeys for the site and the one they pick says
+   who they are. This needs a passkey the device can find without being told which (one saved on a phone, a computer or in a
+   password manager; some basic security keys cannot).
+2. The client opens `url` in the browser (10.4). The server requires user verification (fingerprint, face, PIN), because the
+   passkey is the only thing standing in for the password.
+3. The client polls `POST /v1/auth/passkey/poll` `{"ceremonyId","pollToken"}`. The poll token is never in the browser's address, so
+   the browser cannot collect the session. The answer is `{"ok":true,"status":"PENDING"}` or a login response.
+
+It only works for an account that is active, not locked, has turned it on, and while the SuperAdmin allows it; a passkey of any
+other account is refused. The password still derives the key that will protect the person's data, so it stays and is still needed
+for that. Deleting the last passkey, or an administrator's reset (`mfa-reset`, `reset-mfa`), turns passkey sign-in off so nobody is
+locked out. When it is off, a person with a passkey signs in with the password and the passkey as the second step.

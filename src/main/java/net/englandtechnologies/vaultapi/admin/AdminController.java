@@ -57,6 +57,29 @@ public class AdminController {
         return service.listUsers(a, clientIp.of(r));
     }
 
+    @PutMapping("/admin/users/{id}/mfa-requirement")
+    public OkResponse mfaRequirement(@RequestHeader(value = AUTH, required = false) String a, @PathVariable("id") String id,
+                                     @RequestBody AdminDtos.MfaRequirementRequest body, HttpServletRequest r) {
+        return service.setMfaRequirement(a, id, body, clientIp.of(r));
+    }
+
+    @GetMapping("/system/mfa-policy")
+    public AdminDtos.MfaPolicyResponse getMfaPolicy(@RequestHeader(value = AUTH, required = false) String a, HttpServletRequest r) {
+        return service.getMfaPolicy(a, clientIp.of(r));
+    }
+
+    @PutMapping("/system/mfa-policy")
+    public OkResponse setMfaPolicy(@RequestHeader(value = AUTH, required = false) String a,
+                                   @RequestBody AdminDtos.MfaPolicyRequest body, HttpServletRequest r) {
+        return service.setMfaPolicy(a, body, clientIp.of(r));
+    }
+
+    @PostMapping("/admin/users/{id}/mfa-reset")
+    public OkResponse resetMfa(@RequestHeader(value = AUTH, required = false) String a, @PathVariable("id") String id,
+                               HttpServletRequest r) {
+        return service.resetMfa(a, id, clientIp.of(r));
+    }
+
     @PatchMapping("/admin/users/{id}")
     public OkResponse updateUser(@RequestHeader(value = AUTH, required = false) String a, @PathVariable String id,
                                  @RequestBody UpdateUserRequest body, HttpServletRequest r) {

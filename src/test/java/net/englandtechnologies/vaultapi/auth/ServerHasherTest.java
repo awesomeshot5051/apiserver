@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ServerHasherTest {
 
     private final ServerHasher hasher = new ServerHasher(
-            new VaultProperties(null, null, null, null, new VaultProperties.Verifier(1, 8192, 1), null, null, null),
+            new VaultProperties(null, null, null, null, new VaultProperties.Verifier(1, 8192, 1), null, null, null, null, null),
             new SecureRandom());
     private static final String KEY = "VT3_7SZTjDGGGnx67niWsYe4IJAN39nLiOW8uPY0hX8";
 
@@ -48,7 +48,7 @@ class ServerHasherTest {
     @Test
     void aHashWithOlderParametersNeedsRehashing() {
         ServerHasher stronger = new ServerHasher(
-                new VaultProperties(null, null, null, null, new VaultProperties.Verifier(2, 16384, 1), null, null, null),
+                new VaultProperties(null, null, null, null, new VaultProperties.Verifier(2, 16384, 1), null, null, null, null, null),
                 new SecureRandom());
         assertTrue(stronger.needsRehash(hasher.hash(KEY)));
         assertFalse(hasher.needsRehash(hasher.hash(KEY)));

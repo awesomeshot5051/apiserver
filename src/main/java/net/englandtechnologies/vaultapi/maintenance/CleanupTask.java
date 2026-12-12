@@ -26,14 +26,17 @@ public class CleanupTask {
 
     private final SessionRepository sessions;
     private final LoginAttemptRepository attempts;
+    private final net.englandtechnologies.vaultapi.mfa.MfaRepository mfa;
     private final RateLimiters limiters;
     private final VaultProperties.Limits limits;
     private final Clock clock;
 
-    public CleanupTask(SessionRepository sessions, LoginAttemptRepository attempts, RateLimiters limiters,
+    public CleanupTask(SessionRepository sessions, LoginAttemptRepository attempts,
+                       net.englandtechnologies.vaultapi.mfa.MfaRepository mfa, RateLimiters limiters,
                        VaultProperties properties, Clock clock) {
         this.sessions = sessions;
         this.attempts = attempts;
+        this.mfa = mfa;
         this.limiters = limiters;
         this.limits = properties.limits();
         this.clock = clock;
@@ -46,8 +49,9 @@ public class CleanupTask {
             // Keep ended sessions for a day, then delete them.
             int s = sessions.purgeEndedBefore(now.minusDays(1));
             int a = attempts.purgeOlderThan(now.minus(limits.attemptRetention()));
-            if (s > 0 || a > 0) {
-                log.info("Cleanup removed {} sessions and {} login attempts", s, a);
+            int m = mfa.purgeExpired(now);
+            if (s > 0 || a > 0 || m > 0) {
+                log.info("Cleanup removed {} sessions, {} login attempts and {} expired second-factor rows", s, a, m);
             }
         } catch (RuntimeException e) {
             log.warn("Cleanup failed: {}", e.getClass().getSimpleName());

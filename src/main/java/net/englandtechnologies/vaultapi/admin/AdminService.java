@@ -4,6 +4,9 @@ import net.englandtechnologies.vaultapi.access.PolicyEngine;
 import net.englandtechnologies.vaultapi.accounts.AccountRepository;
 import net.englandtechnologies.vaultapi.accounts.Role;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AccessEntry;
+import net.englandtechnologies.vaultapi.admin.AdminDtos.MfaPolicyRequest;
+import net.englandtechnologies.vaultapi.admin.AdminDtos.MfaPolicyResponse;
+import net.englandtechnologies.vaultapi.admin.AdminDtos.MfaRequirementRequest;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AccessResponse;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AccessUpdateRequest;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AdminContact;
@@ -102,12 +105,14 @@ public class AdminService {
     private final TransactionTemplate tx;
     private final SecureRandom random;
     private final Clock clock;
+    private final net.englandtechnologies.vaultapi.mfa.MfaService mfaService;
 
     public AdminService(AuthService auth, PolicyEngine policies, AccountRepository accounts, AdminRepository admin,
                         SystemSettingsRepository settings, UserRepository users, SessionRepository sessions,
                         LoginAttemptRepository attempts, ServerHasher hasher, ServerSecrets secrets,
                         RateLimiters limiters, VaultProperties properties, TransactionTemplate tx,
-                        SecureRandom random, Clock clock) {
+                        SecureRandom random, Clock clock,
+                        net.englandtechnologies.vaultapi.mfa.MfaService mfaService) {
         this.auth = auth;
         this.policies = policies;
         this.accounts = accounts;
@@ -123,6 +128,7 @@ public class AdminService {
         this.tx = tx;
         this.random = random;
         this.clock = clock;
+        this.mfaService = mfaService;
     }
 
     // ------------------------------------------------------------------ caller
@@ -148,6 +154,17 @@ public class AdminService {
                 Set.copyOf(policies.allowedActions(session.userId())));
     }
 
+    /**
+     * Like {@link #caller} but without the second-factor rule. For the SuperAdmin's own switch that sets the rule:
+     * a SuperAdmin who is required to have a second factor and has none must still be able to change it.
+     */
+    private Caller callerForSetup(String authorization, String remoteAddress) {
+        throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        AuthService.AuthenticatedSession session = auth.authenticateForSecuritySetup(authorization);
+        return new Caller(session.userId(), session, accounts.roleOf(session.userId()),
+                Set.copyOf(policies.allowedActions(session.userId())));
+    }
+
     private static void need(Caller c, String action) {
         if (!c.can(action)) {
             throw ApiException.forbidden();
@@ -168,7 +185,7 @@ public class AdminService {
         boolean seeLogin = c.can("users.view_last_login");
         List<UserSummary> list = admin.listUsers().stream()
                 .filter(u -> c.isSuperAdmin() || !"SUPERADMIN".equals(u.role()))
-                .map(u -> seeLogin ? u : new UserSummary(u.id(), u.username(), u.displayName(), u.role(), u.status(), null))
+                .map(u -> seeLogin ? u : new UserSummary(u.id(), u.username(), u.displayName(), u.role(), u.status(), null, u.mfaRequired(), u.mfaEnabled()))
                 .toList();
         return new UserListResponse(true, list);
     }
@@ -212,6 +229,62 @@ public class AdminService {
                 log.info("Status of {} changed to {} by {}", target.username(), status, c.userId());
             }
         }
+        return new OkResponse(true);
+    }
+
+    /**
+     * Removes every second factor of an account, for a person who lost their device and recovery codes.
+     * Same protections as every other change to an account: not the SuperAdmin, not oneself, and an admin's
+     * account is the SuperAdmin's to touch. The password stays, so the person signs in with it and sets up
+     * their factors again. The SuperAdmin's own factors are reset on the server with the reset-mfa command.
+     */
+    public OkResponse resetMfa(String authorization, String targetId, String remoteAddress) {
+        Caller c = caller(authorization, remoteAddress);
+        need(c, "users.manage");
+        UserSummary target = manageableTarget(c, targetId);
+        mfaService.resetFactors(target.id());
+        log.info("Second factors of {} reset by {}", target.username(), c.userId());
+        return new OkResponse(true);
+    }
+
+    /**
+     * Requires (or stops requiring) a second factor of one account. The account can still sign in to set it up,
+     * but the server refuses everything else until it has one. Same protections as every other change to an
+     * account: not the SuperAdmin, not oneself, and an admin account is the SuperAdmin's to touch.
+     */
+    public OkResponse setMfaRequirement(String authorization, String targetId, MfaRequirementRequest body, String remoteAddress) {
+        Caller c = caller(authorization, remoteAddress);
+        need(c, "users.manage");
+        if (body == null || body.required() == null) {
+            throw ApiException.badRequest();
+        }
+        UserSummary target = manageableTarget(c, targetId);
+        admin.setMfaRequired(target.id(), body.required(), now());
+        log.info("Second factor {} for {} by {}", body.required() ? "required" : "no longer required", target.username(), c.userId());
+        return new OkResponse(true);
+    }
+
+    public MfaPolicyResponse getMfaPolicy(String authorization, String remoteAddress) {
+        Caller c = callerForSetup(authorization, remoteAddress);
+        need(c, "system.configure");
+        needSuperAdmin(c);
+        return new MfaPolicyResponse(true, settings.mfaRequiredFor(), settings.passkeyLoginAllowed());
+    }
+
+    /**
+     * The SuperAdmin decides whose second factor is mandatory and whether passkey sign-in may replace the password.
+     */
+    public OkResponse setMfaPolicy(String authorization, MfaPolicyRequest body, String remoteAddress) {
+        Caller c = callerForSetup(authorization, remoteAddress);
+        need(c, "system.configure");
+        needSuperAdmin(c);
+        if (c.session().isImpersonated() || body == null || body.requiredFor() == null || body.passkeyLoginAllowed() == null
+                || !SystemSettingsRepository.MFA_REQUIRED_FOR.contains(body.requiredFor())) {
+            throw ApiException.badRequest();
+        }
+        settings.saveMfaSettings(body.requiredFor(), body.passkeyLoginAllowed(), c.userId(), now());
+        log.warn("Second factor required for {} and passkey sign-in {} by {}", body.requiredFor(),
+                body.passkeyLoginAllowed() ? "allowed" : "not allowed", c.userId());
         return new OkResponse(true);
     }
 

@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
  * @param status              ACTIVE or DISABLED
  * @param mustChangePassword  whether the client should force a password change
  * @param lockedUntil         end of the current lockout (UTC), or null
+ * @param mfaRequired         an administrator requires a second factor of this account
+ * @param passkeyLogin        the account signs in with a passkey instead of the password (when the server allows it)
  */
 public record UserRow(
         String id,
@@ -24,7 +26,9 @@ public record UserRow(
         String authHash,
         String status,
         boolean mustChangePassword,
-        LocalDateTime lockedUntil
+        LocalDateTime lockedUntil,
+        boolean mfaRequired,
+        boolean passkeyLogin
 ) {
 
     public boolean isActive() {

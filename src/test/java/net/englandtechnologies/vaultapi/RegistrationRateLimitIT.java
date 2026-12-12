@@ -35,7 +35,7 @@ class RegistrationRateLimitIT extends IntegrationTest {
     }
 
     private MvcResult register(Api as, String name) {
-        return as.post("/v1/register", null, as.newAccountJson("", name, name + "-password-123"));
+        return as.post("/v1/register", null, as.registerJson(name, name + "-password-123"));
     }
 
     @Test

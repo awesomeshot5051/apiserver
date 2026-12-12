@@ -14,7 +14,8 @@ Plans, not promises. Order and scope can change.
 
 - **Install-key request signing.** Bind sessions to an installation. The `install_id` columns already exist and are unused.
 - **Password recovery** that does not weaken the model that the server cannot read user data.
-- **Two-factor authentication** for sign-in.
+- **Password reset by email.** The address, its verification and the mail service now exist. What is left is a reset that
+  does not weaken the model that the server cannot read user data (anything the password protects has to be re-wrapped).
 - **Audit views.** Read access to the login audit trail for administrators.
 - **Metrics and structured health details** for operators.
 

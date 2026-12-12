@@ -61,8 +61,8 @@ class MigrationIT {
         createDatabase("fresh");
         MigrateResult result = flyway("fresh", false, null).migrate();
         assertTrue(result.success);
-        assertEquals(6, result.migrationsExecuted);
-        assertEquals("6", scalar("fresh", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
+        assertEquals(8, result.migrationsExecuted);
+        assertEquals("8", scalar("fresh", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
         assertEquals("17", scalar("fresh", "SELECT COUNT(*) FROM attribute_definitions WHERE is_custom = 0"));
         assertEquals("17", scalar("fresh", "SELECT COUNT(*) FROM policies"));
         assertEquals("2", scalar("fresh", "SELECT COUNT(*) FROM attribute_templates"));
@@ -83,9 +83,9 @@ class MigrationIT {
         MigrateResult result = flyway("prodlike", true, null).migrate();
 
         assertTrue(result.success);
-        assertEquals(4, result.migrationsExecuted, "only V3, V4, V5 and V6 must run");
+        assertEquals(6, result.migrationsExecuted, "only V3 to V8 must run");
         assertEquals("2", scalar("prodlike", "SELECT version FROM flyway_schema_history WHERE type = 'BASELINE'"));
-        assertEquals("6", scalar("prodlike", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
+        assertEquals("8", scalar("prodlike", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
         assertEquals("1", scalar("prodlike", "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='prodlike' AND table_name='attribute_definitions' AND column_name='is_custom'"));
     }
 

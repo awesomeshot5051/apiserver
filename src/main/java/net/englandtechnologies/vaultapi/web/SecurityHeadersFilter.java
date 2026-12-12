@@ -26,6 +26,8 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
         response.setHeader("Pragma", "no-cache");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Strict-Transport-Security", "max-age=31536000");
+        // Passkey ceremony addresses contain a secret, so they must never leak in a Referer header.
+        response.setHeader("Referrer-Policy", "no-referrer");
         chain.doFilter(request, response);
     }
 }

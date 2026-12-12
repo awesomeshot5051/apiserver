@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'net.englandtechnologies'
-version = '2.0.0'
+version = '3.0.0'
 description = 'ETVaultGuard API server'
 
 java {
@@ -35,6 +35,10 @@ dependencies {
     implementation 'org.springframework.security:spring-security-crypto'
     // ... and the Argon2 and HKDF primitives it needs, also used by the create-user command.
     implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
+
+    // WebAuthn (passkeys) relying party: parses and verifies registration and sign-in responses.
+    // Apache-2.0 licensed, free to use. The browser page, not this library, talks to the authenticator.
+    implementation 'com.yubico:webauthn-server-core:2.10.1'
 }
 
 dependencies {

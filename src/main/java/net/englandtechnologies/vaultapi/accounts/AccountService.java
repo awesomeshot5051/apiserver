@@ -11,6 +11,9 @@ import net.englandtechnologies.vaultapi.accounts.AccountDtos.RegisterRequest;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.RegisterResponse;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.RegistrationStatusResponse;
 import net.englandtechnologies.vaultapi.auth.AuthService;
+import net.englandtechnologies.vaultapi.email.EmailAddress;
+import net.englandtechnologies.vaultapi.email.EmailService;
+import net.englandtechnologies.vaultapi.mfa.PasskeyService;
 import net.englandtechnologies.vaultapi.admin.AdminRepository;
 import net.englandtechnologies.vaultapi.admin.SystemSettingsRepository;
 import net.englandtechnologies.vaultapi.auth.AttemptOutcome;
@@ -78,12 +81,15 @@ public class AccountService {
     private final SystemSettingsRepository settings;
     private final AdminRepository adminRepository;
     private final Clock clock;
+    private final EmailService emailService;
+    private final PasskeyService passkeys;
 
     public AccountService(AccountRepository accounts, AuthService auth, PolicyEngine policies,
                           KdfProfileCache kdfProfiles, ServerHasher hasher, RateLimiters limiters,
                           UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                           ServerSecrets secrets, TransactionTemplate tx, SystemSettingsRepository settings,
-                          AdminRepository adminRepository, Clock clock) {
+                          AdminRepository adminRepository, Clock clock, EmailService emailService,
+                          PasskeyService passkeys) {
         this.accounts = accounts;
         this.auth = auth;
         this.policies = policies;
@@ -98,6 +104,8 @@ public class AccountService {
         this.settings = settings;
         this.adminRepository = adminRepository;
         this.clock = clock;
+        this.emailService = emailService;
+        this.passkeys = passkeys;
     }
 
     // ------------------------------------------------------------------ public information
@@ -135,12 +143,13 @@ public class AccountService {
                 body.memoryKiB(), body.parallelism(), body.version(), body.authKey());
 
         String status = parseStatus(body.status());
+        String email = optionalEmail(body.email());
         String id = UUID.randomUUID().toString();
         String authHash = hasher.hash(body.authKey());
         String template = requested == Role.ADMIN ? "admin" : "user";
         accounts.createAccount(
                 new AccountRepository.NewAccount(id, account.username(), account.displayName(), account.salt(),
-                        account.kdf(), authHash, status, true),
+                        account.kdf(), authHash, status, true, email),
                 template, actorId, now());
         log.info("Account created: {} with role {} and status {} by user {}", account.username(), requested, status, actorId);
         return new CreatedUserResponse(true,
@@ -160,7 +169,8 @@ public class AccountService {
      */
     public RegistrationStatusResponse registrationStatus(String remoteAddress) {
         throttle(limiters.kdfDefaultsPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
-        return new RegistrationStatusResponse(true, settings.registrationMode(), settings.passwordPolicy());
+        return new RegistrationStatusResponse(true, settings.registrationMode(), settings.passwordPolicy(),
+                passkeys.available() && settings.passkeyLoginAllowed());
     }
 
     /**
@@ -188,6 +198,8 @@ public class AccountService {
         }
         ValidatedAccount account = validate(body.username(), body.displayName(), body.salt(), body.iterations(),
                 body.memoryKiB(), body.parallelism(), body.version(), body.authKey());
+        // Required here, unlike when an admin creates an account: it is how the person is reached later.
+        String email = EmailAddress.normalize(body.email()).orElseThrow(ApiException::badRequest);
         if (RESERVED_NAMES.contains(account.username())) {
             throw ApiException.usernameTaken();
         }
@@ -201,16 +213,22 @@ public class AccountService {
         String status = needsApproval ? "PENDING" : "ACTIVE";
         LocalDateTime now = now();
         accounts.createAccount(new AccountRepository.NewAccount(id, account.username(), account.displayName(),
-                account.salt(), account.kdf(), authHash, status, false), "user", null, now);
+                account.salt(), account.kdf(), authHash, status, false, email), "user", null, now);
+        // The address is confirmed inside the program after the first sign-in, with this code.
+        emailService.sendRegistrationCode(id, email);
         if (needsApproval) {
-            String text = account.username() + " has registered and is waiting for approval.";
-            for (var admin : adminRepository.admins()) {
-                adminRepository.addMessage(admin.id(), null, text, now);
-            }
+            notifyAdmins(account.username(), now);
         }
         log.info("Self-registered account {} ({}) from {}", account.username(), status,
                 net.englandtechnologies.vaultapi.auth.ClientAddress.forStorage(remoteAddress));
         return new RegisterResponse(true, status);
+    }
+
+    private void notifyAdmins(String username, LocalDateTime now) {
+        String text = username + " has registered and is waiting for approval.";
+        for (var admin : adminRepository.admins()) {
+            adminRepository.addMessage(admin.id(), null, text, now);
+        }
     }
 
     // ------------------------------------------------------------------ change password
@@ -228,7 +246,7 @@ public class AccountService {
      */
     public OkResponse changePassword(String authorizationHeader, ChangePasswordRequest body, String remoteAddress) {
         throttle(limiters.loginPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
-        AuthService.AuthenticatedSession session = auth.authenticateSession(authorizationHeader);
+        AuthService.AuthenticatedSession session = auth.authenticateForSecuritySetup(authorizationHeader);
         if (session.isImpersonated()) {
             throw ApiException.forbidden(); // a switched session never changes the real user's credentials
         }
@@ -277,6 +295,13 @@ public class AccountService {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private static String optionalEmail(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return EmailAddress.normalize(raw).orElseThrow(ApiException::badRequest);
+    }
 
     private static String parseStatus(String status) {
         if (status == null) {

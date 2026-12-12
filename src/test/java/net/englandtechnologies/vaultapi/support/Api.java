@@ -95,6 +95,19 @@ public final class Api {
         return send(MockMvcRequestBuilders.get(path), token, null);
     }
 
+    /** A GET the way a browser sends it: it accepts a page, not JSON. */
+    public MvcResult getPage(String path, String accept) {
+        try {
+            return mvc.perform(MockMvcRequestBuilders.get(path).accept(accept)
+                    .with((MockHttpServletRequest r) -> {
+                        r.setRemoteAddr(remoteAddress);
+                        return r;
+                    })).andReturn();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public MvcResult post(String path, String token, String body) {
         return send(MockMvcRequestBuilders.post(path), token, body);
     }
@@ -192,5 +205,15 @@ public final class Api {
         return "{" + extraFields + "\"username\":\"" + username + "\",\"displayName\":\"" + username + "\",\"salt\":\""
                 + Base64.getUrlEncoder().withoutPadding().encodeToString(salt) + "\",\"iterations\":1,\"memoryKiB\":8192,"
                 + "\"parallelism\":1,\"version\":1,\"authKey\":\"" + key + "\"}";
+    }
+
+    /** A self-registration body: the account fields plus an email address derived from the username. */
+    public String registerJson(String username, String password) {
+        return newAccountJson("\"email\":\"" + username.toLowerCase() + "@example.com\",", username, password);
+    }
+
+    /** Same, with a chosen email address. */
+    public String registerJson(String username, String password, String email) {
+        return newAccountJson("\"email\":\"" + email + "\",", username, password);
     }
 }

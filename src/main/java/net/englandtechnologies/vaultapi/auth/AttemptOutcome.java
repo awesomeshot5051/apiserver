@@ -10,5 +10,7 @@ public enum AttemptOutcome {
     UNKNOWN_USER,
     DISABLED,
     LOCKED,
-    RATE_LIMITED
+    RATE_LIMITED,
+    /** The password was right but the second factor was not. */
+    MFA_FAILED
 }

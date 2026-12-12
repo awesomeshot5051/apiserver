@@ -40,26 +40,36 @@ public class AdminRepository {
     // ------------------------------------------------------------------ users
 
     public List<UserSummary> listUsers() {
-        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, " + ROLE_SQL + " AS role "
+        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, u.mfa_required, " + ROLE_SQL + " AS role, "
+                        + "(EXISTS(SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) "
+                        + "OR EXISTS(SELECT 1 FROM passkeys p WHERE p.user_id = u.id)) AS has_mfa "
                         + "FROM users u LEFT JOIN system_owner so ON so.user_id = u.id ORDER BY u.username")
                 .query((rs, n) -> {
                     LocalDateTime last = rs.getObject("last_login_at", LocalDateTime.class);
                     return new UserSummary(rs.getString("id"), rs.getString("username"), rs.getString("display_name"),
                             rs.getString("role"), rs.getString("status"),
-                            last == null ? null : last.toInstant(ZoneOffset.UTC).toEpochMilli());
+                            last == null ? null : last.toInstant(ZoneOffset.UTC).toEpochMilli(),
+                            rs.getBoolean("mfa_required"), rs.getBoolean("has_mfa"));
                 }).list();
     }
 
     public Optional<UserSummary> findUser(String id) {
-        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, " + ROLE_SQL + " AS role "
+        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, u.mfa_required, " + ROLE_SQL + " AS role, "
+                        + "(EXISTS(SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) "
+                        + "OR EXISTS(SELECT 1 FROM passkeys p WHERE p.user_id = u.id)) AS has_mfa "
                         + "FROM users u LEFT JOIN system_owner so ON so.user_id = u.id WHERE u.id = ?")
                 .param(id)
                 .query((rs, n) -> {
                     LocalDateTime last = rs.getObject("last_login_at", LocalDateTime.class);
                     return new UserSummary(rs.getString("id"), rs.getString("username"), rs.getString("display_name"),
                             rs.getString("role"), rs.getString("status"),
-                            last == null ? null : last.toInstant(ZoneOffset.UTC).toEpochMilli());
+                            last == null ? null : last.toInstant(ZoneOffset.UTC).toEpochMilli(),
+                            rs.getBoolean("mfa_required"), rs.getBoolean("has_mfa"));
                 }).optional();
+    }
+
+    public void setMfaRequired(String userId, boolean required, LocalDateTime now) {
+        jdbc.sql("UPDATE users SET mfa_required = ?, updated_at = ? WHERE id = ?").param(required).param(now).param(userId).update();
     }
 
     public void setStatus(String userId, String status, LocalDateTime now) {

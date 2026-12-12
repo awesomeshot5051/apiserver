@@ -20,6 +20,8 @@ import java.util.List;
  * @param session   session lifetimes
  * @param limits    rate limiting and lockout
  * @param proxy     which network peers may tell the server a client's real address
+ * @param email     outgoing mail (verification codes), sent through the Resend HTTP API
+ * @param webauthn  passkey settings (the web address passkeys are bound to)
  */
 @ConfigurationProperties(prefix = "vault")
 public record VaultProperties(
@@ -30,7 +32,9 @@ public record VaultProperties(
         @DefaultValue Verifier verifier,
         @DefaultValue Session session,
         @DefaultValue Limits limits,
-        @DefaultValue Proxy proxy
+        @DefaultValue Proxy proxy,
+        @DefaultValue Email email,
+        @DefaultValue WebAuthn webauthn
 ) {
 
     /**
@@ -146,5 +150,44 @@ public record VaultProperties(
             @DefaultValue List<String> trustedAddresses,
             @DefaultValue("CF-Connecting-IP") String clientIpHeader
     ) {
+    }
+
+    /**
+     * Outgoing mail through Resend (https://resend.com), which has a free tier. Mail is optional: with
+     * {@code enabled} false (the default) nothing is sent and the features that need mail say so.
+     *
+     * <p>The API key is never put in this file. {@code apiKeyFile} names a file that holds only the key
+     * (permissions 600, outside the repo), which is read when the first mail is sent.</p>
+     *
+     * @param enabled    send mail at all
+     * @param from       the sender, for example {@code ETVaultGuard <noreply@example.com>}. The domain must be
+     *                   verified in Resend.
+     * @param apiKeyFile path of the file that holds the Resend API key
+     * @param endpoint   Resend's send endpoint
+     */
+    public record Email(
+            @DefaultValue("false") boolean enabled,
+            @DefaultValue("ETVaultGuard <noreply@etvg.englandtechnologies.net>") String from,
+            String apiKeyFile,
+            @DefaultValue("https://api.resend.com/emails") String endpoint
+    ) {
+    }
+
+    /**
+     * Passkeys are bound to a web address. The browser refuses to use a passkey on any other address, so
+     * these two values must match the public address of this API (the tunnel's host name).
+     *
+     * @param rpId   the host name, for example {@code vault.example.com} ({@code localhost} in development)
+     * @param origin the full origin, for example {@code https://vault.example.com}
+     * @param rpName the name the authenticator shows
+     */
+    public record WebAuthn(
+            String rpId,
+            String origin,
+            @DefaultValue("ETVaultGuard") String rpName
+    ) {
+        public boolean configured() {
+            return rpId != null && !rpId.isBlank() && origin != null && origin.startsWith("https://");
+        }
     }
 }

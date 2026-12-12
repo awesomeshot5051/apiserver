@@ -17,3 +17,20 @@ vault:
   security:
     # At least 32 random bytes, base64 text:  openssl rand -base64 48
     server-secret: "CHANGE_ME"
+
+  # Mail (verification codes now, password reset later) through Resend, which has a free tier. Optional: with
+  # enabled false nothing is ever sent. The API key is NOT put in this file. Save it alone in a file readable
+  # only by the service account (chmod 600) and name the file here. The sender's domain must be verified in Resend.
+  # email:
+  #   enabled: true
+  #   from: "ETVaultGuard <noreply@etvg.englandtechnologies.net>"
+  #   api-key-file: /etc/etvaultguard/resend.key
+
+  # Passkeys. A passkey is bound to the public web address of this API, so these must be the host name people
+  # reach it at (the Cloudflare tunnel's host name), not localhost. Without them passkeys are switched off and
+  # everything else works. For local testing use rp-id: localhost and origin: https://localhost:8443.
+  # webauthn:
+  #   rp-id: api.englandtechnologies.net
+  #   origin: https://api.englandtechnologies.net
+  #   rp-name: ETVaultGuard
+

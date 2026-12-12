@@ -20,6 +20,10 @@ public class ServerSecrets {
     private final byte[] usernameHashKey;
     private final byte[] fakeSaltKey;
     private final byte[] fakeProfileKey;
+    private final byte[] mfaSecretKey;
+    private final byte[] recoveryCodeKey;
+    private final byte[] emailCodeKey;
+    private final byte[] userHandleKey;
 
     public ServerSecrets(VaultProperties properties) {
         String configured = properties.security().serverSecret();
@@ -38,7 +42,41 @@ public class ServerSecrets {
         this.usernameHashKey = hmac(master, "etvg-subkey-v1:attempt-username");
         this.fakeSaltKey = hmac(master, "etvg-subkey-v1:prelogin-salt");
         this.fakeProfileKey = hmac(master, "etvg-subkey-v1:prelogin-profile");
+        this.mfaSecretKey = hmac(master, "etvg-subkey-v1:mfa-secret-encryption");
+        this.recoveryCodeKey = hmac(master, "etvg-subkey-v1:recovery-code-hash");
+        this.emailCodeKey = hmac(master, "etvg-subkey-v1:email-code-hash");
+        this.userHandleKey = hmac(master, "etvg-subkey-v1:webauthn-user-handle");
         Arrays.fill(master, (byte) 0);
+    }
+
+    /**
+     * The 32-byte key that encrypts authenticator-app secrets at rest.
+     * Changing the server secret makes stored authenticator secrets unreadable, so keep it stable.
+     */
+    public byte[] mfaSecretKey() {
+        return mfaSecretKey.clone();
+    }
+
+    /**
+     * Keyed hash of a recovery code. The codes themselves are never stored.
+     */
+    public byte[] recoveryCodeHash(String userId, String normalizedCode) {
+        return hmac(recoveryCodeKey, userId + ":" + normalizedCode);
+    }
+
+    /**
+     * Keyed hash of a mailed verification code.
+     */
+    public byte[] emailCodeHash(String userId, String email, String code) {
+        return hmac(emailCodeKey, userId + ":" + email + ":" + code);
+    }
+
+    /**
+     * The WebAuthn user handle of an account: 32 bytes that identify it to an authenticator without
+     * revealing anything about it (not the username, not the id).
+     */
+    public byte[] userHandle(String userId) {
+        return hmac(userHandleKey, userId);
     }
 
     /**
