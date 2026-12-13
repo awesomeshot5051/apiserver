@@ -13,6 +13,19 @@ package net.englandtechnologies.vaultapi.auth;
  */
 public record KdfParams(int version, int iterations, int memoryKib, int parallelism) {
 
+    /** The fewest passes that current clients accept from a server (docs/API.md, section 3.2). */
+    public static final int CLIENT_FLOOR_ITERATIONS = 3;
+    /** The least memory in KiB that current clients accept from a server. */
+    public static final int CLIENT_FLOOR_MEMORY_KIB = 65536;
+
+    /**
+     * @return true if current clients would refuse these settings (fewer than {@value #CLIENT_FLOOR_ITERATIONS} passes or less
+     * than 64 MiB). Accounts created with them could not be used with a normal client.
+     */
+    public boolean belowClientFloor() {
+        return iterations < CLIENT_FLOOR_ITERATIONS || memoryKib < CLIENT_FLOOR_MEMORY_KIB;
+    }
+
     /**
      * Rejects values outside the range the schema allows and clients accept.
      *

@@ -2,6 +2,7 @@ package net.englandtechnologies.vaultapi.accounts;
 
 import jakarta.servlet.http.HttpServletRequest;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.ChangePasswordRequest;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.ChangePasswordResponse;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreateUserRequest;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreatedUserResponse;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.KdfDefaultsResponse;
@@ -58,7 +59,7 @@ public class AccountController {
      * Changes the signed-in user's own password. Needs the current password's auth key.
      */
     @PostMapping("/auth/change-password")
-    public OkResponse changePassword(
+    public ChangePasswordResponse changePassword(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody ChangePasswordRequest body, HttpServletRequest request) {
         return accounts.changePassword(authorization, body, clientIp.of(request));

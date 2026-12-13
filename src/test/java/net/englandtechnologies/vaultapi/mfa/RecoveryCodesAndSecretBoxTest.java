@@ -23,7 +23,7 @@ class RecoveryCodesAndSecretBoxTest {
         byte[] master = new byte[48];
         java.util.Arrays.fill(master, fill);
         return new ServerSecrets(new VaultProperties(null, null,
-                new VaultProperties.Security(Base64.getEncoder().encodeToString(master)), null, null, null, null, null, null, null));
+                new VaultProperties.Security(Base64.getEncoder().encodeToString(master)), null, null, null, null, null, null, null, null));
     }
 
     @Test

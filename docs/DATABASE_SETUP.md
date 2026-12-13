@@ -41,6 +41,7 @@ Do not change the schema by hand. Add a migration instead, so the repo keeps mat
 | `policies`, `policy_conditions` | Allow and deny rules over attributes |
 | `resource_attributes` | Attributes attached to resources (not used by login) |
 | `user_totp`, `recovery_codes`, `passkeys` | Second factors. The authenticator secret is stored encrypted; recovery codes only as keyed hashes |
+| `vault_slots` | Each account's vault key, wrapped in one or more key slots the server cannot open. No file data is stored anywhere in this database |
 | `mfa_challenges`, `webauthn_ceremonies`, `email_codes` | Short-lived rows (minutes) between the steps of a sign-in, a passkey step and an email verification. Removed by the hourly cleanup |
 
 ## Things worth knowing about the schema

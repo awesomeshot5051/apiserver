@@ -18,7 +18,7 @@ class ClientIpResolverTest {
 
     private static ClientIpResolver resolver(String... trusted) {
         return new ClientIpResolver(new VaultProperties(null, null, null, null, null, null, null,
-                new VaultProperties.Proxy(List.of(trusted), "CF-Connecting-IP"), null, null));
+                new VaultProperties.Proxy(List.of(trusted), "CF-Connecting-IP"), null, null, null));
     }
 
     private static MockHttpServletRequest request(String peer, String... headerValues) {

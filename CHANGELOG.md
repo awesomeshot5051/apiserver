@@ -2,6 +2,28 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow semantic versioning.
 
+## [3.1.0] - 2026-12-12
+
+Works with ETVaultGuard 12.0 or later on the client for the vault. Run `migrate` (schema version 9) before starting it. Older
+clients keep working as long as the account has no vault.
+
+### Added
+- **Vault key slots** (`GET` and `PUT /v1/vault/slots`, table `vault_slots`). The vault is client side: files are encrypted on the
+  person's computer and stay there, so this server stores no file contents, names or file keys. All it keeps per account is the
+  vault key wrapped in one to eight key slots that only the client can open. Reading and replacing need `files.manage`, are refused
+  to a switched-user session, and replacing needs the current password again (a stolen session cannot overwrite the slots).
+  `expectedRevision` stops a second computer from silently replacing the first one's vault key (`409 vault_conflict`).
+- **Password change carries the new slot.** `POST /v1/auth/change-password` takes `expectedRevision` and `vaultSlot`. For an
+  account with a vault they are required (`400 vault_slot_required` otherwise, so an older client cannot change the password and
+  leave the vault locked), and the new credentials and the new slot are stored in one transaction. Other slots, such as a later
+  recovery slot, are kept. The response gains `revision` when a slot was replaced.
+- **A warning at start-up** if `vault.kdf` is below 3 passes or 64 MiB. Current clients refuse anything lower, so accounts created with
+  such settings could not be used with them (development servers and the integration tests use cheap settings on purpose). The
+  client rules a server's answers must meet are in section 3.2 of `docs/API.md`.
+- `vault.sync.enabled`, reserved for a later paid server-side sync. It is wired up (setting, `sync.available` in the slot answers,
+  a log warning if it is switched on) but **not available**: `sync.available` is always false and there are no file endpoints.
+  See section 11.5 of `docs/API.md`.
+
 ## [3.0.0] - 2026-12-11
 
 Needs ETVaultGuard 11.0 or later on the client for the new screens. Run `migrate` (schema version 8) before starting it.

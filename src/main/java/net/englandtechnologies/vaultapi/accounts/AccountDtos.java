@@ -34,9 +34,21 @@ public final class AccountDtos {
      * @param currentAuthKey auth key derived from the current password with the account's current salt
      * @param salt           new random salt chosen by the client
      * @param newAuthKey     auth key derived from the new password with the new salt and the server's defaults
+     * @param expectedRevision the revision of the vault key slots the client read. Required when the account has a
+     *                       vault, and left out when it has none
+     * @param vaultSlot      the new PASSWORD key slot, wrapping the same vault key for the new password. Required when
+     *                       the account has a vault, and left out when it has none
      */
     public record ChangePasswordRequest(String currentAuthKey, String salt, int iterations, int memoryKiB,
-                                        int parallelism, int version, String newAuthKey) {
+                                        int parallelism, int version, String newAuthKey, Integer expectedRevision,
+                                        net.englandtechnologies.vaultapi.vault.VaultDtos.SlotDto vaultSlot) {
+    }
+
+    /**
+     * @param revision the account's new vault slot revision, present only when a slot was replaced
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record ChangePasswordResponse(boolean ok, Integer revision) {
     }
 
     public record OkResponse(boolean ok) {

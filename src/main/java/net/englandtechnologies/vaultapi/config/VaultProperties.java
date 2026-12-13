@@ -22,6 +22,7 @@ import java.util.List;
  * @param proxy     which network peers may tell the server a client's real address
  * @param email     outgoing mail (verification codes), sent through the Resend HTTP API
  * @param webauthn  passkey settings (the web address passkeys are bound to)
+ * @param sync      server-side vault sync (reserved, not available in this version)
  */
 @ConfigurationProperties(prefix = "vault")
 public record VaultProperties(
@@ -34,7 +35,8 @@ public record VaultProperties(
         @DefaultValue Limits limits,
         @DefaultValue Proxy proxy,
         @DefaultValue Email email,
-        @DefaultValue WebAuthn webauthn
+        @DefaultValue WebAuthn webauthn,
+        @DefaultValue Sync sync
 ) {
 
     /**
@@ -189,5 +191,18 @@ public record VaultProperties(
         public boolean configured() {
             return rpId != null && !rpId.isBlank() && origin != null && origin.startsWith("https://");
         }
+    }
+
+    /**
+     * Server-side vault sync is a later, paid feature: ciphertext would go to object storage, with this API only
+     * issuing short-lived upload and download links, never onto this host's disk. It is wired up (this setting and
+     * the {@code sync} part of the key slot answers) but <b>not available in this version</b>. Setting {@code enabled}
+     * to true changes nothing except a warning in the log, so nobody believes it is active.
+     *
+     * @param enabled reserved, keep false
+     */
+    public record Sync(
+            @DefaultValue("false") boolean enabled
+    ) {
     }
 }

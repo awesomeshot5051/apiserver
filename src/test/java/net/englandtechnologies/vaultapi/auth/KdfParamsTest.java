@@ -27,4 +27,13 @@ class KdfParamsTest {
         assertThrows(IllegalArgumentException.class, () -> new KdfParams(1, 3, 65536, 0).validated());
         assertThrows(IllegalArgumentException.class, () -> new KdfParams(1, 3, 65536, 17).validated());
     }
+
+    @org.junit.jupiter.api.Test
+    void settingsBelowWhatClientsAcceptAreFlagged() {
+        org.junit.jupiter.api.Assertions.assertFalse(new KdfParams(1, 3, 65536, 4).belowClientFloor(), "the defaults");
+        org.junit.jupiter.api.Assertions.assertFalse(new KdfParams(1, 5, 131072, 1).belowClientFloor());
+        org.junit.jupiter.api.Assertions.assertTrue(new KdfParams(1, 2, 65536, 4).belowClientFloor());
+        org.junit.jupiter.api.Assertions.assertTrue(new KdfParams(1, 3, 65535, 4).belowClientFloor());
+        org.junit.jupiter.api.Assertions.assertTrue(new KdfParams(1, 1, 8192, 1).belowClientFloor(), "what the integration tests use");
+    }
 }

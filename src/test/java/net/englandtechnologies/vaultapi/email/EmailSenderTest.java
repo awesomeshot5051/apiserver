@@ -10,7 +10,7 @@ class EmailSenderTest {
 
     private static EmailSender sender(boolean enabled, String from, String keyFile, String endpoint) {
         return new EmailSender(new VaultProperties(null, null, null, null, null, null, null, null,
-                new VaultProperties.Email(enabled, from, keyFile, endpoint), null));
+                new VaultProperties.Email(enabled, from, keyFile, endpoint), null, null));
     }
 
     @Test

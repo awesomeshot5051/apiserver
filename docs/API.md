@@ -1,6 +1,6 @@
 # API reference
 
-Protocol version: **v1** (paths start with `/v1`). Implemented by ETVaultGuard API server 3.0.0 and used by
+Protocol version: **v1** (paths start with `/v1`). Implemented by ETVaultGuard API server 3.1.0 and used by
 ETVaultGuard 10.0. The server implementation is authoritative; where this document and the server disagree, the
 document is wrong. The same text is kept in the ETVaultGuard client repository (`docs/API.md`).
 
@@ -33,7 +33,7 @@ document is wrong. The same text is kept in the ETVaultGuard client repository (
 | `POST /v1/auth/passkey/poll` | poll token | Ask whether the browser finished |
 | `POST /v1/auth/keepalive` | session | Extend the session and refresh `allowedActions` |
 | `POST /v1/auth/logout` | session | End the session |
-| `POST /v1/auth/change-password` | session | Change the caller's password |
+| `POST /v1/auth/change-password` | session | Change the caller's password (and, with a vault, its key slot, 11.3) |
 | `POST /v1/auth/change-username` | session | Rename the caller |
 | `GET /v1/kdf/defaults` | public | Argon2 parameters for new accounts |
 | `GET /v1/registration/status` | public | Registration mode and password policy |
@@ -52,6 +52,8 @@ document is wrong. The same text is kept in the ETVaultGuard client repository (
 | `PUT /v1/admin/access/users/{id}/templates` | session, `access.manage` | Set a user's custom sets |
 | `POST /v1/admin/access/permissions` | SuperAdmin | Create a custom permission |
 | `DELETE /v1/admin/access/permissions/{action}` | SuperAdmin | Delete a custom permission |
+| `GET /v1/vault/slots` | session, `files.manage` | Read the caller's vault key slots (11.1, server 3.1.0) |
+| `PUT /v1/vault/slots` | session, `files.manage` | Replace the caller's vault key slots (11.2, server 3.1.0) |
 | `GET /v1/system/policy` | session | Read the password policy |
 | `PUT /v1/system/policy` | SuperAdmin | Change the password policy |
 | `PUT /v1/system/registration` | SuperAdmin | Set the registration mode |
@@ -94,8 +96,8 @@ Client and server implementations must produce identical keys.
    `parallelism` from prelogin, producing 32 bytes. No secret key and no associated data are used.
 3. `authKey` is HKDF-SHA256 (RFC 5869) over `master` with an empty salt, the info string `etvg-auth-v1` (ASCII) and 32
    bytes of output. It is sent as base64url without padding (43 characters).
-4. `encKey` is the same HKDF with the info string `etvg-enc-v1`. It never leaves the client and is reserved for
-   encryption features.
+4. `encKey` is the same HKDF with the info string `etvg-enc-v1`. It never leaves the client. It protects the vault key
+   slots (section 11).
 
 The server stores `Argon2id(authKey text)` as a PHC string. Usernames are normalized by the server (NFKC, trimmed, lower
 case, 3 to 64 letters, digits or `. _ - @ +`); clients may send what the user typed.
@@ -123,6 +125,22 @@ A username that does not exist receives a deterministic fake answer of the same 
 which accounts exist. Clients must reject parameters outside these limits, which protects against a hostile server
 requesting absurd work: `kdf` equal to `argon2id`, a 16-byte salt, `iterations` 1 to 20, `memoryKiB` 8192 to 524288,
 `parallelism` 1 to 16.
+
+Those limits only stop absurd work. They are not safe settings, and a client must not treat them as such. A server (hijacked, or
+simply untrusted, which is the design) can answer prelogin with the weakest setting: the client then derives `authKey` cheaply and
+sends it, and the server can guess the password offline at a fraction of the intended cost, without the login ever succeeding. The
+same goes for the key that wraps a new vault key and for a new password. A client therefore must, **before deriving anything**:
+
+1. **Refuse settings below its own floor.** The reference client refuses fewer than 3 iterations or less than 65536 KiB, the same as
+   the server's default (`parallelism` is not part of the floor). A floor must be a setting of the client, not something the server
+   can change. The same floor applies to `GET /v1/kdf/defaults`.
+2. **Remember, per server and account, the settings that last worked** (after a successful login, an opened vault, a created account
+   or a password change), and refuse settings weaker than that (fewer iterations or less memory) unless the person explicitly accepts
+   them. A password change must not use defaults weaker than the account's current settings.
+3. **Refuse an unknown `version`** instead of guessing (version 1 is Argon2id 0x13 with the derivation in 3.1).
+
+The first time an account is seen there is nothing to compare with, which is why the floor is not low. A server that is malicious
+from the very first contact can still choose any setting at or above the floor.
 
 ### 3.3 Login
 
@@ -239,8 +257,8 @@ the server defaults, picks a fresh salt and derives the key for the new password
 The response is `{"ok":true}`. A wrong current key returns `401 invalid_credentials` and counts as a failed login, so a
 stolen session cannot be used to guess the password. On success the credentials are replaced, `mustChangePassword` is
 cleared, and every other session of the account is revoked. The server cannot tell whether the new password equals the old
-one (the salt changes the key), so clients check that themselves. `encKey` derives from the same Argon2 output, so an
-encryption feature must re-wrap anything `encKey` protects when the password changes.
+one (the salt changes the key), so clients check that themselves. `encKey` derives from the same Argon2 output, so the vault
+key slot must be re-wrapped when the password changes. With a vault, the new slot travels in the same request (11.3).
 
 ### 4.4 Change username
 
@@ -335,6 +353,12 @@ Lengths must be within 12 to 128 with the minimum not above the maximum, entropy
 The server never sees a password, so composition and strength rules are enforced by clients. The server enforces expiry
 itself: login reports `mustChangePassword: true` once a password is older than `expirationDays`.
 
+**This policy is advisory.** A modified client can register an account with any password, and a malicious server can serve a
+weaker policy. The reference client keeps its own floor whatever the server says (at least 12 characters, and it refuses well-known
+and obviously patterned passwords), but that is a convenience for honest users, not a guarantee. What actually limits a weak
+password is the cost of the key derivation (3.2), the lockout and rate limits (8), and two-step verification (10). See
+`docs/THREAT_MODEL.md` in the client repository.
+
 ### 5.6 Switch user
 
 `POST /v1/admin/switch-user` takes `{"targetUserId":"...","currentAuthKey":"<43>"}`, where the key is derived from the
@@ -367,6 +391,8 @@ keepalive or 12 hours after login, whichever comes first. A token that is missin
 | 404 | `not_found` | Unknown path (an out-of-date server answers this for newer endpoints) |
 | 405 | `method_not_allowed` | Wrong HTTP method |
 | 403 | `mfa_setup_required` | A second factor is required of this account and it has none: only setting one up is allowed (10.7) |
+| 400 | `vault_slot_required` | The account has a vault and the password change did not carry the new key slot (11.3) |
+| 409 | `vault_conflict` | The key slots changed since the client read them (`expectedRevision` is stale, 11.2) |
 | 409 | `username_taken` | The username exists or is reserved |
 | 409 | `email_taken` | Another account uses that email address |
 | 409 | `template_exists` | A permission set with that name exists, or the name is reserved |
@@ -391,6 +417,7 @@ any password hashing.
 | Change password, switch user | counted with login |
 | `kdf/defaults`, `registration/status` | 30 per minute |
 | Create user | 30 per minute |
+| Vault key slots | 120 per minute (with keepalive) |
 | Register | 5 per hour, and 30 per hour in total |
 | Second step of sign-in, changing a factor or the email address | counted with login |
 | Passkey polling, the passkey web page, `account/security` | 120 per minute (with keepalive) |
@@ -401,9 +428,9 @@ are held in memory, so a restart clears them; account lockouts are stored in the
 
 ## 9. Compatibility
 
-Protocol v1 is served by API server 3.0.0 and used by ETVaultGuard 11.0. Earlier servers and clients used a different
+Protocol v1 is served by API server 3.0.0 and later (3.1.0 added the vault key slots) and used by ETVaultGuard 11.0 and later. Earlier servers and clients used a different
 protocol and database and are not compatible. A client that receives `404 not_found` for an endpoint it needs is talking to a
-server older than itself.
+server older than itself. The vault key slot endpoints (section 11) are new in server 3.1.0.
 
 ## 10. Email, second factors and passkeys
 
@@ -531,3 +558,98 @@ It only works for an account that is active, not locked, has turned it on, and w
 other account is refused. The password still derives the key that will protect the person's data, so it stays and is still needed
 for that. Deleting the last passkey, or an administrator's reset (`mfa-reset`, `reset-mfa`), turns passkey sign-in off so nobody is
 locked out. When it is off, a person with a passkey signs in with the password and the passkey as the second step.
+
+## 11. Vault key slots
+
+**Status: implemented in API server 3.1.0** (schema version 9, run `migrate` first). Server 3.0.0 does not have these endpoints (it answers `404 not_found`, see section 9).
+
+The vault is client side. Files are encrypted on the person's computer and stay there, in a local vault folder or a place the
+person chooses. **The server never receives file contents, file names or file keys.** It stores one small thing per account: the
+vault key, wrapped in one or more *key slots* that only the client can open. The slots are what make a password change safe (the
+new password gets a new slot holding the same vault key, so no file has to be re-encrypted) and what lets a later recovery key or
+device secret be added as one more slot. The cryptography is described in the client repository's `docs/CRYPTO.md`.
+
+A slot is opaque to the server. It checks sizes and shape, never contents, and it cannot tell whether a slot opens.
+
+```json
+{"slotId":"<uuid>","type":"PASSWORD","slotVersion":1,"kdfFlags":0,"vaultKeyVersion":1,"wrapped":"<base64url, no padding>"}
+```
+
+- `type` is `PASSWORD`, `RECOVERY` or `DEVICE`. Only `PASSWORD` is used so far.
+- `slotVersion` is 1 for now. The server accepts 1 to 255 and does not interpret it, so a later client can introduce a new wrapping
+  scheme without a server change. `kdfFlags` is a number from 0 to 255 that the client defines (bit 0 will mean a device secret is
+  part of the key derivation). The server stores it and does not interpret it either.
+- `vaultKeyVersion` is the generation of the vault key the slot holds, at least 1.
+- `wrapped` is 16 to 512 bytes (a version 1 password slot is 60 bytes, 80 characters).
+
+### 11.1 Read the slots
+
+`GET /v1/vault/slots` requires `files.manage` and is not available to a switched-user session (slots are material for offline
+password guessing, and the SuperAdmin does not need them). It returns
+`{"ok":true,"revision":3,"slots":[...],"sync":{"available":false}}`. An account that has no vault yet gets `revision` 0 and no
+slots. `revision` counts the changes to the account's slots. `sync` is explained in 11.5.
+
+### 11.2 Replace the slots
+
+`PUT /v1/vault/slots` requires `files.manage` and the **current password**, and is not available to a switched-user session. Body:
+
+```json
+{"currentAuthKey":"<43>","expectedRevision":3,
+ "slots":[{"slotId":"...","type":"PASSWORD","slotVersion":1,"kdfFlags":0,"vaultKeyVersion":1,"wrapped":"..."}]}
+```
+
+The password is asked for again because a stolen session token could otherwise overwrite the slots with garbage (the server cannot
+tell), and the owner could then no longer unlock on a new computer. A wrong `currentAuthKey` is `401 invalid_credentials` and counts
+as a failed login, like in a password change.
+
+The new list replaces the old one in one transaction and the answer is `{"ok":true,"revision":4,"slots":[...],"sync":{...}}`. Rules:
+
+- `expectedRevision` must equal the current revision, otherwise `409 vault_conflict`. Creating the first vault is
+  `expectedRevision` 0. This stops a second computer from overwriting an existing vault key with a new one.
+- 1 to 8 slots, each `slotId` unique, exactly one `PASSWORD` slot, and every slot has the same `vaultKeyVersion`.
+- A new vault starts at `vaultKeyVersion` 1. Once a vault exists, `vaultKeyVersion` must equal the current one, or be exactly one
+  more (a vault key rotation).
+- Anything else that is out of range or malformed is `400 bad_request`.
+
+### 11.3 Changing the password with a slot
+
+`POST /v1/auth/change-password` (4.3) takes two more fields, so the new password key and the slot that goes with it arrive together:
+
+```json
+{"currentAuthKey":"<43>","salt":"<22>","iterations":3,"memoryKiB":65536,"parallelism":4,"version":1,"newAuthKey":"<43>",
+ "expectedRevision":3,"vaultSlot":{"slotId":"...","type":"PASSWORD","slotVersion":1,"kdfFlags":0,"vaultKeyVersion":1,"wrapped":"..."}}
+```
+
+- If the account has a vault (revision above 0), `vaultSlot` and `expectedRevision` are **required**: without them the request is
+  `400 vault_slot_required`, so a client that does not know about slots cannot change the password and leave the vault locked.
+- The server replaces the account's `PASSWORD` slot with `vaultSlot` and keeps the other slots, because a recovery slot does not
+  depend on the password. `vaultSlot` must have type `PASSWORD` and the account's current `vaultKeyVersion`.
+- The new credentials and the new slot are written in **one transaction**. If either fails, neither is stored. A wrong
+  `currentAuthKey` still counts as a failed login and changes nothing.
+- A stale `expectedRevision` is `409 vault_conflict`. The client reads the slots again and retries.
+- If the account has no vault, both fields must be left out (`400 bad_request` otherwise). The response is `{"ok":true}`, and gains
+  `"revision"` (the new revision) when a slot was replaced.
+- A slot that fails these checks leaves the old password working: nothing is stored.
+
+The client does the cryptography before it sends anything: it opens the current slot with the old password, wraps the same vault
+key for the new password, and opens that new slot once as a check. Because the salt changes with the password, so does the key that
+the slot is wrapped under.
+
+### 11.4 What the server learns and what it can do
+
+It learns that an account has a vault, how many slots, which types, and when they change. It cannot read the vault key, since it
+never sees `encKey` or the password. A malicious server can withhold or delete the slots (the person can no longer unlock on a new
+computer), and it can serve an old slot, which only opens with the old password. It cannot make a slot open for another account:
+the account id is bound into the wrapping.
+
+The client keeps a local copy of the slots (and the salt and cost from prelogin) so it can unlock without a connection.
+
+### 11.5 Server-side sync (reserved)
+
+A later, paid feature may let the server hold encrypted files so several computers stay in step. It is wired up but **not
+available**: the `sync.available` field of 11.1 and 11.2 is always `false`, and the server setting `vault.sync.enabled` (default
+false) changes nothing in this version except a warning in the log. When it exists, ciphertext will go to object storage and this
+API will only hand out short-lived upload and download links, so file data will never pass through or sit on the API host. There
+are no file endpoints today (a request to `/v1/vault/files` is `404 not_found`), and clients must not assume any.
+
+Backups to a location the person owns are done by the client and do not involve the server.

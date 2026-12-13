@@ -47,7 +47,14 @@ vault:
   #   origin: https://api.englandtechnologies.net
   #   rp-name: ETVaultGuard
 
+  # Server-side vault sync is a later, paid feature and is NOT available in this version. The setting exists so it can be
+  # wired up later; switching it on changes nothing except a warning in the log. Files stay on the client.
+  # sync:
+  #   enabled: false
+
   # Optional overrides. The values shown are the defaults.
+  # Current clients refuse fewer than 3 passes or less than 65536 KiB (docs/API.md, section 3.2). The server warns at start-up
+  # if these are lower. Only a development server should use cheaper settings.
   # kdf:                       # Argon2id parameters given to clients for NEW accounts
   #   iterations: 3
   #   memory-kib: 65536

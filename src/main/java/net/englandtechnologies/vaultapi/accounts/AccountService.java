@@ -2,6 +2,7 @@ package net.englandtechnologies.vaultapi.accounts;
 
 import net.englandtechnologies.vaultapi.access.PolicyEngine;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.ChangePasswordRequest;
+import net.englandtechnologies.vaultapi.accounts.AccountDtos.ChangePasswordResponse;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreateUserRequest;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreatedUser;
 import net.englandtechnologies.vaultapi.accounts.AccountDtos.CreatedUserResponse;
@@ -29,6 +30,8 @@ import net.englandtechnologies.vaultapi.auth.SlidingWindowLimiter;
 import net.englandtechnologies.vaultapi.auth.UserRepository;
 import net.englandtechnologies.vaultapi.auth.UserRow;
 import net.englandtechnologies.vaultapi.auth.UsernameNormalizer;
+import net.englandtechnologies.vaultapi.vault.VaultService;
+import net.englandtechnologies.vaultapi.vault.VaultSlotRepository;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,13 +86,14 @@ public class AccountService {
     private final Clock clock;
     private final EmailService emailService;
     private final PasskeyService passkeys;
+    private final VaultService vault;
 
     public AccountService(AccountRepository accounts, AuthService auth, PolicyEngine policies,
                           KdfProfileCache kdfProfiles, ServerHasher hasher, RateLimiters limiters,
                           UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                           ServerSecrets secrets, TransactionTemplate tx, SystemSettingsRepository settings,
                           AdminRepository adminRepository, Clock clock, EmailService emailService,
-                          PasskeyService passkeys) {
+                          PasskeyService passkeys, VaultService vault) {
         this.accounts = accounts;
         this.auth = auth;
         this.policies = policies;
@@ -106,6 +110,7 @@ public class AccountService {
         this.clock = clock;
         this.emailService = emailService;
         this.passkeys = passkeys;
+        this.vault = vault;
     }
 
     // ------------------------------------------------------------------ public information
@@ -241,10 +246,13 @@ public class AccountService {
      * session cannot be used to guess the password. On success the credentials are replaced, the
      * must-change flag is cleared, and every other session of the account is revoked.</p>
      *
+     * <p>If the account has a vault, the request also carries the new PASSWORD key slot and the revision the
+     * client read. The new credentials and the new slot are stored in one transaction: both or neither.</p>
+     *
      * @throws ApiException forbidden without the {@code account.change_password} action,
      *                      invalid_credentials if the current key is wrong or the account is locked
      */
-    public OkResponse changePassword(String authorizationHeader, ChangePasswordRequest body, String remoteAddress) {
+    public ChangePasswordResponse changePassword(String authorizationHeader, ChangePasswordRequest body, String remoteAddress) {
         throttle(limiters.loginPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
         AuthService.AuthenticatedSession session = auth.authenticateForSecuritySetup(authorizationHeader);
         if (session.isImpersonated()) {
@@ -268,6 +276,9 @@ public class AccountService {
             throw ApiException.badRequest();
         }
 
+        // Cheap shape check of the vault slot before any hashing. Whether one is needed is decided in the transaction.
+        VaultSlotRepository.Slot vaultSlot = vault.parseOptional(body.vaultSlot());
+
         LocalDateTime now = now();
         UserRow user = users.findById(session.userId()).orElseThrow(ApiException::invalidSession);
         if (user.isLocked(now)) {
@@ -286,12 +297,16 @@ public class AccountService {
         }
 
         String newHash = hasher.hash(newKey);
-        tx.executeWithoutResult(status -> {
+        Integer revision = tx.execute(status -> {
+            // The vault check comes first so a refused slot leaves the old credentials untouched (and so it is
+            // under the account lock before anything is written).
+            Integer newRevision = vault.applyPasswordChange(user.id(), body.expectedRevision(), vaultSlot, now);
             users.changeCredentials(user.id(), newSalt, newParams, newHash, now);
             sessions.revokeAllExcept(user.id(), session.tokenHash(), now);
+            return newRevision;
         });
-        log.info("Password changed for {} from {}", user.username(), ip);
-        return new OkResponse(true);
+        log.info("Password changed for {} from {}{}", user.username(), ip, revision == null ? "" : " (vault key slot replaced)");
+        return new ChangePasswordResponse(true, revision);
     }
 
     // ------------------------------------------------------------------ helpers

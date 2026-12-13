@@ -95,6 +95,21 @@ public final class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.FORBIDDEN, "mfa_setup_required", 0);
     }
 
+    /**
+     * The account's vault key slots changed since the client read them (a stale {@code expectedRevision}).
+     */
+    public static ApiException vaultConflict() {
+        return new ApiException(HttpStatus.CONFLICT, "vault_conflict", 0);
+    }
+
+    /**
+     * The account has a vault, so a password change must carry the new password key slot with it (otherwise the
+     * vault could no longer be opened with the new password).
+     */
+    public static ApiException vaultSlotRequired() {
+        return new ApiException(HttpStatus.BAD_REQUEST, "vault_slot_required", 0);
+    }
+
     public static ApiException unavailable() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable", 0);
     }

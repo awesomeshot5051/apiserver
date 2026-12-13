@@ -1,6 +1,8 @@
 package net.englandtechnologies.vaultapi.auth;
 
 import net.englandtechnologies.vaultapi.config.VaultProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -18,6 +20,7 @@ import java.util.List;
 @Component
 public class KdfProfileCache {
 
+    private static final Logger log = LoggerFactory.getLogger(KdfProfileCache.class);
     private static final long TTL_NANOS = Duration.ofSeconds(60).toNanos();
 
     private final UserRepository users;
@@ -31,6 +34,14 @@ public class KdfProfileCache {
         this.users = users;
         VaultProperties.Kdf k = properties.kdf();
         this.defaults = new KdfParams(k.version(), k.iterations(), k.memoryKib(), k.parallelism()).validated();
+        if (defaults.belowClientFloor()) {
+            // Not an error: development and the integration tests use cheap settings on purpose. But a production server with
+            // these would create accounts that normal clients refuse to sign in to, and that are cheap to guess offline.
+            log.warn("vault.kdf is {} passes and {} KiB of memory. Current clients refuse anything below {} passes and {} KiB, so "
+                            + "accounts created with these settings cannot be used with them. Use at least the defaults (3 passes, 65536 KiB) "
+                            + "on a real server.", defaults.iterations(), defaults.memoryKib(), KdfParams.CLIENT_FLOOR_ITERATIONS,
+                    KdfParams.CLIENT_FLOOR_MEMORY_KIB);
+        }
     }
 
     /**
