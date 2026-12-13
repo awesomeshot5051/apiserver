@@ -14,7 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LoginV2SettingsTest {
 
     private static LoginV2Settings with(String serverId, boolean enabled, Duration lifetime) {
-        return new LoginV2Settings(serverId, new LoginV2Settings.LoginV2(enabled, lifetime));
+        return new LoginV2Settings(serverId, new LoginV2Settings.LoginV2(enabled, lifetime, Duration.ofDays(14)),
+                new LoginV2Settings.V1Login(true));
     }
 
     @Test
@@ -44,5 +45,12 @@ class LoginV2SettingsTest {
         assertThrows(IllegalArgumentException.class, () -> with("a.test", true, Duration.ofMinutes(6)));
         assertEquals(Duration.ofSeconds(5), with("a.test", true, Duration.ofSeconds(5)).loginV2().challengeLifetime());
         assertEquals(Duration.ofMinutes(5), with("a.test", true, Duration.ofMinutes(5)).loginV2().challengeLifetime());
+    }
+
+    @Test
+    void theV1HashRetentionCannotBeNegativeAndTheV1LoginIsOnByDefault() {
+        assertThrows(IllegalArgumentException.class, () -> new LoginV2Settings.LoginV2(true, Duration.ofSeconds(60), Duration.ofDays(-1)));
+        assertEquals(Duration.ZERO, new LoginV2Settings.LoginV2(true, Duration.ofSeconds(60), Duration.ZERO).v1HashRetention());
+        assertTrue(new LoginV2Settings.V1Login(true).enabled());
     }
 }

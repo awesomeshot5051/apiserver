@@ -18,7 +18,8 @@ import java.util.Objects;
  * that names the purpose, then every field, each with a 4 byte big endian length in front, so two different field
  * lists can never produce the same bytes. The label is the first field. Fields, in order:</p>
  * <ol>
- * <li>label: {@code etvg-login-v2} for a login, {@code etvg-reauth-v2} for proving the password again</li>
+ * <li>label: {@code etvg-login-v2} for a login, {@code etvg-reauth-v2} for proving the password again,
+ * {@code etvg-register-v2} for the new key proving it is held when it is registered</li>
  * <li>protocol version, 4 bytes big endian, 1 for this protocol</li>
  * <li>scheme, ASCII, {@code sig}</li>
  * <li>server id, UTF-8, the configured {@code vault.security.server-id}</li>
@@ -39,7 +40,9 @@ public final class LoginTranscript {
     /** Which proof a transcript is for. The label is what keeps the purposes apart. */
     public enum Purpose {
         LOGIN("etvg-login-v2"),
-        REAUTH("etvg-reauth-v2");
+        REAUTH("etvg-reauth-v2"),
+        /** The new key signs this to prove it is held when it is registered (upgrade, password change). */
+        REGISTER("etvg-register-v2");
 
         private final String label;
 

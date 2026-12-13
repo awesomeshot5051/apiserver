@@ -106,13 +106,15 @@ public class AdminService {
     private final SecureRandom random;
     private final Clock clock;
     private final net.englandtechnologies.vaultapi.mfa.MfaService mfaService;
+    private final net.englandtechnologies.vaultapi.auth.Reauthenticator reauth;
 
     public AdminService(AuthService auth, PolicyEngine policies, AccountRepository accounts, AdminRepository admin,
                         SystemSettingsRepository settings, UserRepository users, SessionRepository sessions,
                         LoginAttemptRepository attempts, ServerHasher hasher, ServerSecrets secrets,
                         RateLimiters limiters, VaultProperties properties, TransactionTemplate tx,
                         SecureRandom random, Clock clock,
-                        net.englandtechnologies.vaultapi.mfa.MfaService mfaService) {
+                        net.englandtechnologies.vaultapi.mfa.MfaService mfaService,
+                        net.englandtechnologies.vaultapi.auth.Reauthenticator reauth) {
         this.auth = auth;
         this.policies = policies;
         this.accounts = accounts;
@@ -129,6 +131,7 @@ public class AdminService {
         this.random = random;
         this.clock = clock;
         this.mfaService = mfaService;
+        this.reauth = reauth;
     }
 
     // ------------------------------------------------------------------ caller
@@ -179,13 +182,22 @@ public class AdminService {
 
     // ------------------------------------------------------------------ users
 
-    public UserListResponse listUsers(String authorization, String remoteAddress) {
+    /**
+     * @param authScheme only the accounts on this login scheme ({@code V1}, {@code V2_PENDING} or {@code V2}), or null for all.
+     *                   {@code V1} is the list of accounts that still sign in with the replayable auth key, which is who is left
+     *                   to move before the v1 login is switched off.
+     */
+    public UserListResponse listUsers(String authorization, String authScheme, String remoteAddress) {
         Caller c = caller(authorization, remoteAddress);
         need(c, "users.manage");
+        if (authScheme != null && !java.util.Set.of("V1", "V2_PENDING", "V2").contains(authScheme)) {
+            throw ApiException.badRequest();
+        }
         boolean seeLogin = c.can("users.view_last_login");
         List<UserSummary> list = admin.listUsers().stream()
                 .filter(u -> c.isSuperAdmin() || !"SUPERADMIN".equals(u.role()))
-                .map(u -> seeLogin ? u : new UserSummary(u.id(), u.username(), u.displayName(), u.role(), u.status(), null, u.mfaRequired(), u.mfaEnabled()))
+                .filter(u -> authScheme == null || authScheme.equals(u.authScheme()))
+                .map(u -> seeLogin ? u : new UserSummary(u.id(), u.username(), u.displayName(), u.role(), u.status(), null, u.mfaRequired(), u.mfaEnabled(), u.authScheme()))
                 .toList();
         return new UserListResponse(true, list);
     }
@@ -617,7 +629,6 @@ public class AdminService {
         if (accounts.roleOf(session.userId()) != Role.SUPERADMIN) {
             throw ApiException.forbidden();
         }
-        byte[] key = decodeFixed(body.currentAuthKey(), 32);
         UserSummary target = admin.findUser(body.targetUserId() == null ? "" : body.targetUserId())
                 .orElseThrow(ApiException::badRequest);
         if (target.id().equals(session.userId()) || "SUPERADMIN".equals(target.role())
@@ -628,17 +639,14 @@ public class AdminService {
         LocalDateTime now = now();
         UserRow actor = users.findById(session.userId()).orElseThrow(ApiException::invalidSession);
         String ip = ClientAddress.forStorage(remoteAddress);
-        byte[] usernameHash = secrets.usernameHash(actor.username());
-        if (actor.isLocked(now)) {
-            throw ApiException.invalidCredentials();
+        // The SuperAdmin proves the password again: an auth key on v1, a signature on v2 (a key is refused on a v2 account). A
+        // key that is not even shaped like one has always counted as a wrong password here, and still does for a v1 account.
+        String presentedKey = body.currentAuthKey();
+        if (actor.authScheme() == net.englandtechnologies.vaultapi.auth.AuthScheme.V1 && body.reauth() == null
+                && decodeFixed(presentedKey, 32) == null) {
+            presentedKey = "A".repeat(43);
         }
-        if (key == null || !hasher.verify(body.currentAuthKey(), actor.authHash())) {
-            tx.executeWithoutResult(s -> {
-                users.recordFailure(actor.id(), now);
-                attempts.insert(usernameHash, actor.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
-            });
-            throw ApiException.invalidCredentials();
-        }
+        reauth.check(actor.id(), presentedKey, body.reauth(), remoteAddress);
 
         String token = newToken();
         LocalDateTime absolute = now.plus(sessionConfig.absoluteLifetime());

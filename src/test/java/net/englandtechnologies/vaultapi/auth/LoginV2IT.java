@@ -69,6 +69,11 @@ class LoginV2IT extends IntegrationTest {
 
     private V2User v2Account(String name) {
         api.account(name, "user");
+        return moveToV2(name);
+    }
+
+    /** Puts an existing v1 account on V2_PENDING, with the key a client would derive for it. */
+    private V2User moveToV2(String name) {
         byte[] salt = HEX.parseHex(TestDatabase.query("SELECT HEX(kdf_salt) FROM users WHERE username = '" + name + "'").getFirst());
         TestEd25519 key = new TestEd25519(TestSignKey.seed(Api.PASSWORD.toCharArray(), salt, KDF));
         byte[] publicKey = key.publicKey();
@@ -472,25 +477,27 @@ class LoginV2IT extends IntegrationTest {
 
     @Test
     void aCorrectSignatureOnAnAccountWithASecondFactorLeavesTheCountersAloneAndAsksForTheCode() {
-        // Enrol an authenticator app through the v1 API (the account still has its v1 hash), then sign in with v2.
-        String token = api.token("alice");
-        String reauth = "{\"currentAuthKey\":\"" + api.authKey("alice", Api.PASSWORD) + "\"}";
+        // Enrol an authenticator app through the v1 API while the account is still on v1, then move it to v2 and sign in with v2.
+        api.account("mia", "user");
+        String token = api.token("mia");
+        String reauth = "{\"currentAuthKey\":\"" + api.authKey("mia", Api.PASSWORD) + "\"}";
         JsonNode begin = api.body(api.post("/v1/account/mfa/totp/begin", token, reauth));
         byte[] secret = fromBase32(begin.path("secret").asString());
         long step = System.currentTimeMillis() / 1000;
         assertEquals(200, api.status(api.post("/v1/account/mfa/totp/confirm", token,
                 "{\"code\":\"" + Totp.codeFor(secret, Totp.stepAt(step) - 1) + "\"}")));
+        V2User mia = moveToV2("mia");
         TestEd25519 wrong = new TestEd25519(new byte[32]);
-        JsonNode b = begin("alice");
-        assertRefused(loginWith("alice", b, wrong.sign(transcript(b, alice.publicKey(), "").encode()), ""));
-        assertEquals("1", count("SELECT failed_attempts FROM users WHERE username = 'alice'"));
+        JsonNode b = begin("mia");
+        assertRefused(loginWith("mia", b, wrong.sign(transcript(b, mia.publicKey(), "").encode()), ""));
+        assertEquals("1", count("SELECT failed_attempts FROM users WHERE username = 'mia'"));
 
-        MvcResult first = signIn(alice, begin("alice"));
+        MvcResult first = signIn(mia, begin("mia"));
         assertEquals(200, api.status(first), api.text(first));
         JsonNode challenge = api.body(first);
         assertTrue(challenge.path("mfaRequired").asBoolean());
         assertFalse(challenge.has("token"), "no session before the second factor");
-        assertEquals("1", count("SELECT failed_attempts FROM users WHERE username = 'alice'"), "the counters are not cleared by the first step");
+        assertEquals("1", count("SELECT failed_attempts FROM users WHERE username = 'mia'"), "the counters are not cleared by the first step");
 
         MvcResult second = api.post("/v1/auth/mfa/verify", null, "{\"mfaToken\":\"" + challenge.path("mfaToken").asString()
                 + "\",\"method\":\"totp\",\"code\":\"" + Totp.codeFor(secret, Totp.stepAt(System.currentTimeMillis() / 1000)) + "\"}");

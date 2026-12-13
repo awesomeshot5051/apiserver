@@ -53,8 +53,10 @@ public class AdminController {
     }
 
     @GetMapping("/admin/users")
-    public UserListResponse listUsers(@RequestHeader(value = AUTH, required = false) String a, HttpServletRequest r) {
-        return service.listUsers(a, clientIp.of(r));
+    public UserListResponse listUsers(@RequestHeader(value = AUTH, required = false) String a,
+                                      @org.springframework.web.bind.annotation.RequestParam(value = "authScheme", required = false) String authScheme,
+                                      HttpServletRequest r) {
+        return service.listUsers(a, authScheme, clientIp.of(r));
     }
 
     @PutMapping("/admin/users/{id}/mfa-requirement")

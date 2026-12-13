@@ -36,10 +36,12 @@ public final class VaultDtos {
 
     /**
      * @param currentAuthKey   auth key of the current password: replacing the slots needs the password again, so a
-     *                         stolen session cannot lock the owner out of new computers
+     *                         stolen session cannot lock the owner out of new computers. Refused for an account on v2
+     * @param reauth           the v2 proof of the password, for an account on v2
      * @param expectedRevision the revision the client read, 0 when there is no vault yet
      * @param slots            the complete new set
      */
-    public record ReplaceSlotsRequest(String currentAuthKey, Integer expectedRevision, List<SlotDto> slots) {
+    public record ReplaceSlotsRequest(String currentAuthKey, Integer expectedRevision, List<SlotDto> slots,
+                                      net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 }

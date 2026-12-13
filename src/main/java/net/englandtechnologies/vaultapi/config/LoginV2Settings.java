@@ -17,11 +17,13 @@ import java.time.Duration;
  *                 address it was configured with, and refuses to sign in on a mismatch). Never derived from a request
  *                 header. Usually the public host name, for example {@code api.englandtechnologies.net}.
  * @param loginV2  switches and timing of the v2 login
+ * @param v1Login  the switch that turns the v1 login (the replayable authKey) off for everyone
  */
 @ConfigurationProperties(prefix = "vault.security")
 public record LoginV2Settings(
         String serverId,
-        @DefaultValue LoginV2 loginV2
+        @DefaultValue LoginV2 loginV2,
+        @DefaultValue V1Login v1Login
 ) {
 
     /** The longest server id the signed transcript can carry. */
@@ -43,16 +45,30 @@ public record LoginV2Settings(
     /**
      * @param enabled           false switches the v2 login off whatever the server id is
      * @param challengeLifetime how long a challenge can be used (5 seconds to 5 minutes)
+     * @param v1HashRetention   how long after an account's first successful v2 login its v1 hash is kept, so the upgrade can
+     *                          be rolled back (default 14 days). The cleanup task clears the hash after that.
      */
     public record LoginV2(
             @DefaultValue("true") boolean enabled,
-            @DefaultValue("60s") Duration challengeLifetime
+            @DefaultValue("60s") Duration challengeLifetime,
+            @DefaultValue("14d") Duration v1HashRetention
     ) {
         public LoginV2 {
             if (challengeLifetime.compareTo(Duration.ofSeconds(5)) < 0 || challengeLifetime.compareTo(Duration.ofMinutes(5)) > 0) {
                 throw new IllegalArgumentException("vault.security.login-v2.challenge-lifetime must be between 5s and 5m");
             }
+            if (v1HashRetention.isNegative()) {
+                throw new IllegalArgumentException("vault.security.login-v2.v1-hash-retention must not be negative");
+            }
         }
+    }
+
+    /**
+     * @param enabled false refuses the v1 login (and every v1 style proof of the password) for every account. The accounts
+     *                that were still on v1 are then locked out until an administrator resets them, which is why it is a
+     *                switch and not a date. Default true.
+     */
+    public record V1Login(@DefaultValue("true") boolean enabled) {
     }
 
     /**

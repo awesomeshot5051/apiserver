@@ -77,4 +77,24 @@ class LoginV2LimitsIT extends IntegrationTest {
         assertEquals(429, api.status(api.post("/v2/auth/login", null, LOGIN)));
         assertEquals(401, api.status(api.from(Api.freshAddress()).post("/v2/auth/login", null, LOGIN)));
     }
+
+    @Test
+    void upgradesAndReauthenticationProofsDrawOnTheSameLoginBucket() {
+        api.account("bob", "user");
+        // The session is made from another address, so the limited address starts with a full bucket.
+        String token = new Api(mvc, accounts, hasher).from(Api.freshAddress()).token("bob");
+        for (int i = 0; i < 3; i++) {
+            assertEquals(400, api.status(api.post("/v2/auth/upgrade", token, "{}")), "upgrade " + i);
+        }
+        MvcResult refused = api.post("/v2/auth/upgrade", token, "{}");
+        assertEquals(429, api.status(refused));
+        assertEquals("{\"ok\":false,\"error\":\"rate_limited\"}", api.text(refused));
+
+        Api other = new Api(mvc, accounts, hasher).from(Api.freshAddress());
+        String key = "A".repeat(43);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(401, other.status(other.post("/v1/account/mfa/totp/begin", token, "{\"currentAuthKey\":\"" + key + "\"}")), "reauth " + i);
+        }
+        assertEquals(429, other.status(other.post("/v1/account/mfa/totp/begin", token, "{\"currentAuthKey\":\"" + key + "\"}")));
+    }
 }

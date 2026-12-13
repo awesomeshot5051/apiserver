@@ -83,7 +83,7 @@ public class EmailService {
             throw ApiException.badRequest();
         }
         String email = EmailAddress.normalize(body.email()).orElseThrow(ApiException::badRequest);
-        reauth.require(session.userId(), body.currentAuthKey(), remoteAddress);
+        reauth.require(session.userId(), body.currentAuthKey(), body.reauth(), remoteAddress);
         LocalDateTime now = now();
         try {
             repo.setEmail(session.userId(), email, now);

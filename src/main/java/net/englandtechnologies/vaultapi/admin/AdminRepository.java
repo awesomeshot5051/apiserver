@@ -40,7 +40,7 @@ public class AdminRepository {
     // ------------------------------------------------------------------ users
 
     public List<UserSummary> listUsers() {
-        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, u.mfa_required, " + ROLE_SQL + " AS role, "
+        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, u.mfa_required, u.auth_scheme, " + ROLE_SQL + " AS role, "
                         + "(EXISTS(SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) "
                         + "OR EXISTS(SELECT 1 FROM passkeys p WHERE p.user_id = u.id)) AS has_mfa "
                         + "FROM users u LEFT JOIN system_owner so ON so.user_id = u.id ORDER BY u.username")
@@ -49,12 +49,12 @@ public class AdminRepository {
                     return new UserSummary(rs.getString("id"), rs.getString("username"), rs.getString("display_name"),
                             rs.getString("role"), rs.getString("status"),
                             last == null ? null : last.toInstant(ZoneOffset.UTC).toEpochMilli(),
-                            rs.getBoolean("mfa_required"), rs.getBoolean("has_mfa"));
+                            rs.getBoolean("mfa_required"), rs.getBoolean("has_mfa"), rs.getString("auth_scheme"));
                 }).list();
     }
 
     public Optional<UserSummary> findUser(String id) {
-        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, u.mfa_required, " + ROLE_SQL + " AS role, "
+        return jdbc.sql("SELECT u.id, u.username, u.display_name, u.status, u.last_login_at, u.mfa_required, u.auth_scheme, " + ROLE_SQL + " AS role, "
                         + "(EXISTS(SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) "
                         + "OR EXISTS(SELECT 1 FROM passkeys p WHERE p.user_id = u.id)) AS has_mfa "
                         + "FROM users u LEFT JOIN system_owner so ON so.user_id = u.id WHERE u.id = ?")
@@ -64,7 +64,7 @@ public class AdminRepository {
                     return new UserSummary(rs.getString("id"), rs.getString("username"), rs.getString("display_name"),
                             rs.getString("role"), rs.getString("status"),
                             last == null ? null : last.toInstant(ZoneOffset.UTC).toEpochMilli(),
-                            rs.getBoolean("mfa_required"), rs.getBoolean("has_mfa"));
+                            rs.getBoolean("mfa_required"), rs.getBoolean("has_mfa"), rs.getString("auth_scheme"));
                 }).optional();
     }
 

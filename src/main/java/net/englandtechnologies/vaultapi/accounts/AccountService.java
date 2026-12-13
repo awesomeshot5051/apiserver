@@ -22,7 +22,10 @@ import net.englandtechnologies.vaultapi.auth.ClientAddress;
 import net.englandtechnologies.vaultapi.auth.KdfParams;
 import net.englandtechnologies.vaultapi.auth.KdfProfileCache;
 import net.englandtechnologies.vaultapi.auth.LoginAttemptRepository;
+import net.englandtechnologies.vaultapi.auth.AuthScheme;
+import net.englandtechnologies.vaultapi.auth.Ed25519Verifier;
 import net.englandtechnologies.vaultapi.auth.RateLimiters;
+import net.englandtechnologies.vaultapi.auth.Reauthenticator;
 import net.englandtechnologies.vaultapi.auth.ServerHasher;
 import net.englandtechnologies.vaultapi.auth.ServerSecrets;
 import net.englandtechnologies.vaultapi.auth.SessionRepository;
@@ -87,13 +90,14 @@ public class AccountService {
     private final EmailService emailService;
     private final PasskeyService passkeys;
     private final VaultService vault;
+    private final Reauthenticator reauth;
 
     public AccountService(AccountRepository accounts, AuthService auth, PolicyEngine policies,
                           KdfProfileCache kdfProfiles, ServerHasher hasher, RateLimiters limiters,
                           UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                           ServerSecrets secrets, TransactionTemplate tx, SystemSettingsRepository settings,
                           AdminRepository adminRepository, Clock clock, EmailService emailService,
-                          PasskeyService passkeys, VaultService vault) {
+                          PasskeyService passkeys, VaultService vault, Reauthenticator reauth) {
         this.accounts = accounts;
         this.auth = auth;
         this.policies = policies;
@@ -110,6 +114,7 @@ public class AccountService {
         this.clock = clock;
         this.emailService = emailService;
         this.passkeys = passkeys;
+        this.reauth = reauth;
         this.vault = vault;
     }
 
@@ -270,38 +275,58 @@ public class AccountService {
         if (!newParams.equals(kdfProfiles.defaults())) {
             throw ApiException.badRequest();
         }
-        String currentKey = body.currentAuthKey();
-        String newKey = body.newAuthKey();
-        if (decodeFixed(currentKey, 32).isEmpty() || decodeFixed(newKey, 32).isEmpty()) {
-            throw ApiException.badRequest();
+        UserRow user = users.findById(session.userId()).orElseThrow(ApiException::invalidSession);
+        // An account on v2 proves the current password with a signature and registers a new public key. An account on v1 does
+        // what it always did: two auth keys. Each kind of body is refused on the other kind of account.
+        boolean v2 = user.authScheme() != AuthScheme.V1;
+        byte[] newPublicKey = null;
+        byte[] newKeySignature = null;
+        String newKey = null;
+        if (v2) {
+            if (body.currentAuthKey() != null) {
+                // An auth key is never accepted for an account on v2, whatever else is in the body: the uniform refusal.
+                reauth.check(user.id(), body.currentAuthKey(), body.reauth(), remoteAddress);
+            }
+            if (body.newAuthKey() != null || body.newPublicKey() == null) {
+                throw ApiException.badRequest();
+            }
+            newPublicKey = decodeFixed(body.newPublicKey(), 32).orElseThrow(ApiException::badRequest);
+            newKeySignature = decodeSignature(body.newKeySignature()).orElseThrow(ApiException::badRequest);
+            if (!Ed25519Verifier.isAcceptablePublicKey(newPublicKey)) {
+                throw ApiException.badRequest();
+            }
+        } else {
+            newKey = body.newAuthKey();
+            if (decodeFixed(body.currentAuthKey(), 32).isEmpty() || decodeFixed(newKey, 32).isEmpty()
+                    || body.newPublicKey() != null || body.newKeySignature() != null) {
+                throw ApiException.badRequest();
+            }
         }
 
         // Cheap shape check of the vault slot before any hashing. Whether one is needed is decided in the transaction.
         VaultSlotRepository.Slot vaultSlot = vault.parseOptional(body.vaultSlot());
 
         LocalDateTime now = now();
-        UserRow user = users.findById(session.userId()).orElseThrow(ApiException::invalidSession);
-        if (user.isLocked(now)) {
-            throw ApiException.invalidCredentials();
-        }
-        byte[] usernameHash = secrets.usernameHash(user.username());
         String ip = ClientAddress.forStorage(remoteAddress);
 
-        if (!hasher.verify(currentKey, user.authHash())) {
-            tx.executeWithoutResult(status -> {
-                users.recordFailure(user.id(), now);
-                attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
-            });
-            log.info("Wrong current password during a password change for {} from {}", user.username(), ip);
-            throw ApiException.invalidCredentials();
+        // The proof of the current password. A wrong one counts as a failed login, a locked account is refused, and the answer
+        // for a v2 account is the challenge the proof used, which the new key must also have signed.
+        byte[] challenge = reauth.check(user.id(), body.currentAuthKey(), body.reauth(), remoteAddress);
+        if (v2 && !reauth.newKeyIsHeld(user, challenge, newPublicKey, newSalt, newParams, newKeySignature)) {
+            throw ApiException.badRequest(); // the new key did not sign for this request: nothing is changed
         }
 
-        String newHash = hasher.hash(newKey);
+        String newHash = v2 ? null : hasher.hash(newKey);
+        byte[] publicKeyToStore = newPublicKey;
         Integer revision = tx.execute(status -> {
             // The vault check comes first so a refused slot leaves the old credentials untouched (and so it is
             // under the account lock before anything is written).
             Integer newRevision = vault.applyPasswordChange(user.id(), body.expectedRevision(), vaultSlot, now);
-            users.changeCredentials(user.id(), newSalt, newParams, newHash, now);
+            if (v2) {
+                users.changeCredentialsV2(user.id(), newSalt, newParams, publicKeyToStore, now);
+            } else {
+                users.changeCredentials(user.id(), newSalt, newParams, newHash, now);
+            }
             sessions.revokeAllExcept(user.id(), session.tokenHash(), now);
             return newRevision;
         });
@@ -363,6 +388,19 @@ public class AccountService {
         byte[] authKey = decodeFixed(authKeyText, 32).orElseThrow(ApiException::badRequest);
         Arrays.fill(authKey, (byte) 0); // only the shape is checked here; the text is hashed later
         return new ValidatedAccount(username, displayName, salt, requested);
+    }
+
+    /** A base64url Ed25519 signature: 64 bytes, 86 characters (longer than the 64 character limit of the shorter values). */
+    private static Optional<byte[]> decodeSignature(String text) {
+        if (text == null || text.length() > 128) {
+            return Optional.empty();
+        }
+        try {
+            byte[] decoded = Base64.getUrlDecoder().decode(text);
+            return decoded.length == 64 ? Optional.of(decoded) : Optional.empty();
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<byte[]> decodeFixed(String text, int expectedBytes) {

@@ -169,6 +169,71 @@ public class UserRepository {
     }
 
     /**
+     * Registers a v2 public key for an account that still signs in with v1. One guarded statement: it changes nothing unless the
+     * account is on V1 and still holds its v1 hash, so it can only ever move an account forward from where it is.
+     *
+     * @return true if the account is now V2_PENDING
+     */
+    public boolean upgradeToV2Pending(String userId, byte[] publicKey, LocalDateTime now) {
+        return jdbc.sql("UPDATE users SET auth_scheme = 'V2_PENDING', sig_public_key = ?, sig_key_id = NULL, updated_at = ? "
+                        + "WHERE id = ? AND auth_scheme = 'V1' AND auth_hash IS NOT NULL")
+                .param(publicKey).param(now).param(userId)
+                .update() == 1;
+    }
+
+    /**
+     * The first successful v2 login: V2_PENDING becomes V2 and the retention period for the v1 hash starts.
+     *
+     * @return true if this call made the change (false if the account was not V2_PENDING, for example a concurrent first login)
+     */
+    public boolean markV2Active(String userId, LocalDateTime now) {
+        return jdbc.sql("UPDATE users SET auth_scheme = 'V2', v2_upgraded_at = ?, updated_at = ? "
+                        + "WHERE id = ? AND auth_scheme = 'V2_PENDING'")
+                .param(now).param(now).param(userId)
+                .update() == 1;
+    }
+
+    /**
+     * Clears the v1 hash of every V2 account whose first v2 login is older than the cutoff.
+     *
+     * @return how many hashes were cleared
+     */
+    public int clearExpiredV1Hashes(LocalDateTime cutoff) {
+        return jdbc.sql("UPDATE users SET auth_hash = NULL WHERE auth_scheme = 'V2' AND auth_hash IS NOT NULL AND v2_upgraded_at < ?")
+                .param(cutoff)
+                .update();
+    }
+
+    /**
+     * Puts an account back on the v1 login (the rollback of an upgrade). Only possible while the v1 hash still exists, which the
+     * database also enforces.
+     *
+     * @return true if the account is on V1 again
+     */
+    public boolean resetToV1(String userId, LocalDateTime now) {
+        return jdbc.sql("UPDATE users SET auth_scheme = 'V1', sig_public_key = NULL, sig_key_id = NULL, v2_upgraded_at = NULL, "
+                        + "updated_at = ? WHERE id = ? AND auth_hash IS NOT NULL")
+                .param(now).param(userId)
+                .update() == 1;
+    }
+
+    /**
+     * Replaces the credentials of a v2 account after a password change: new salt and parameters, a new public key, and no v1 hash
+     * at all. The old v1 hash belongs to the old password, so it must not outlive the change. Everything else is as in
+     * {@link #changeCredentials}.
+     */
+    public void changeCredentialsV2(String userId, byte[] kdfSalt, KdfParams kdf, byte[] publicKey, LocalDateTime now) {
+        jdbc.sql("UPDATE users SET kdf_salt = ?, kdf_version = ?, kdf_iterations = ?, kdf_memory_kib = ?, kdf_parallelism = ?, "
+                        + "auth_scheme = 'V2', sig_public_key = ?, sig_key_id = NULL, auth_hash = NULL, "
+                        + "v2_upgraded_at = COALESCE(v2_upgraded_at, ?), must_change_password = 0, password_changed_at = ?, "
+                        + "failed_attempts = 0, failed_window_started_at = NULL, lockout_count = 0, locked_until = NULL, updated_at = ? "
+                        + "WHERE id = ?")
+                .param(kdfSalt).param(kdf.version()).param(kdf.iterations()).param(kdf.memoryKib()).param(kdf.parallelism())
+                .param(publicKey).param(now).param(now).param(now).param(userId)
+                .update();
+    }
+
+    /**
      * Creates an account and assigns it one template, atomically. Used by the create-user
      * command. Attributes are not copied: the template stays the single source of truth and
      * effective attributes are computed when a decision is made.

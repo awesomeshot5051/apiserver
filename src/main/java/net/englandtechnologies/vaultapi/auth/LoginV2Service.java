@@ -119,6 +119,26 @@ public class LoginV2Service {
                 kdf.iterations(), kdf.memoryKib(), kdf.parallelism(), kdf.version());
     }
 
+    /**
+     * Hands out a challenge to a signed-in account, for proving the password again ({@link ExchangePurpose#REAUTH}) or for
+     * registering a v2 key ({@link ExchangePurpose#UPGRADE}). The answer has the shape of {@link #begin}, with the salt and
+     * cost of the account itself.
+     */
+    public BeginResponse beginForSession(String authorization, ExchangePurpose purpose, String remoteAddress) {
+        requireActive();
+        throttle(limiters.preloginPerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
+        throttle(limiters.challengeGlobal.tryAcquire("global"));
+        AuthService.AuthenticatedSession session = auth.authenticateForSecuritySetup(authorization);
+        if (session.isImpersonated()) {
+            throw ApiException.forbidden(); // a switched session never changes or proves the real user's credentials
+        }
+        UserRow user = users.findById(session.userId()).orElseThrow(ApiException::invalidSession);
+        byte[] challenge = challenges.issue(purpose, user.username(), user.id(), now());
+        return new BeginResponse(true, SCHEME, LoginTranscript.PROTOCOL_VERSION, settings.serverId(), user.username(),
+                encode(challenge), (int) settings.loginV2().challengeLifetime().toSeconds(), "argon2id", encode(user.kdfSalt()),
+                user.kdf().iterations(), user.kdf().memoryKib(), user.kdf().parallelism(), user.kdf().version());
+    }
+
     // ------------------------------------------------------------------ login
 
     public LoginOutcome login(LoginRequest request, String remoteAddress) {
@@ -187,7 +207,12 @@ public class LoginV2Service {
             throw ApiException.invalidCredentials();
         }
 
-        // 6. The signature is right: a second factor if the account has one, otherwise a session.
+        // 6. The signature is right. The first one on an account that was only upgraded proves that v2 works end to end for it:
+        // from now on v1 is refused for the account, and its v1 hash is cleared once the retention period is over.
+        if (user.authScheme() == AuthScheme.V2_PENDING && users.markV2Active(user.id(), now)) {
+            log.info("{} signed in with v2 for the first time, v1 is now refused for the account", username);
+        }
+        // A second factor if the account has one, otherwise a session.
         return auth.completeLogin(user, ip, usernameHash, null, now);
     }
 

@@ -65,13 +65,15 @@ public class AuthService {
     private final VaultProperties.Session sessionConfig;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings;
 
     public AuthService(UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                        ServerHasher hasher, ServerSecrets secrets, KdfProfileCache kdfProfiles,
                        PolicyEngine policies,
                        SessionIssuer issuer, MfaLoginGate mfaGate, MfaPolicy mfaPolicy,
                        SystemSettingsRepository settings, RateLimiters limiters, VaultProperties properties,
-                       Clock clock, TransactionTemplate tx) {
+                       Clock clock, TransactionTemplate tx,
+                       net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings) {
         this.users = users;
         this.sessions = sessions;
         this.attempts = attempts;
@@ -87,6 +89,7 @@ public class AuthService {
         this.sessionConfig = properties.session();
         this.clock = clock;
         this.tx = tx;
+        this.loginSettings = loginSettings;
     }
 
     // ------------------------------------------------------------------ prelogin
@@ -135,7 +138,11 @@ public class AuthService {
         // An account that signs in with a passkey does not sign in with the password: it is treated like a
         // disabled one, so the answer is the same as for a wrong password and nothing is revealed.
         boolean passwordless = found.isPresent() && found.get().passkeyLogin() && settings.passkeyLoginAllowed();
-        boolean eligible = found.isPresent() && found.get().isActive() && !found.get().isLocked(now) && !passwordless;
+        // An account that has finished moving to v2 (or the whole server, with the v1 login switched off) does not sign in with an
+        // auth key any more. Nothing is tested for it, so no failure is counted, and the answer is the uniform one.
+        boolean v1Allowed = loginSettings.v1Login().enabled() && found.isPresent()
+                && found.get().authScheme() != AuthScheme.V2 && found.get().authHash() != null;
+        boolean eligible = found.isPresent() && found.get().isActive() && !found.get().isLocked(now) && !passwordless && v1Allowed;
         String hashToCheck = eligible ? found.get().authHash() : hasher.dummyHash();
         boolean matches = hasher.verify(authKeyText, hashToCheck);
 
@@ -152,6 +159,10 @@ public class AuthService {
         }
         if (user.isLocked(now)) {
             attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.LOCKED, now);
+            throw ApiException.invalidCredentials();
+        }
+        if (!v1Allowed) {
+            attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.SCHEME_MISMATCH, now);
             throw ApiException.invalidCredentials();
         }
         if (!matches) {

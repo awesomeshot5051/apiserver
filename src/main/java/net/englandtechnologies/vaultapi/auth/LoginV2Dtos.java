@@ -42,4 +42,31 @@ public final class LoginV2Dtos {
      */
     public record LoginRequest(String username, String challenge, String signature, String installThumbprint) {
     }
+
+    /**
+     * A second factor typed again for an upgrade, when the account has an authenticator app.
+     *
+     * @param method {@code totp} or {@code recovery}
+     */
+    public record MfaCode(String method, String code) {
+    }
+
+    /**
+     * Moves an account from the v1 login to the v2 login. The v1 proof says the password is known, the signature (made with
+     * the new key over the {@code etvg-register-v2} transcript and the challenge from {@code upgrade/begin}) says the key is held.
+     *
+     * @param currentAuthKey the v1 proof: the auth key of the current password
+     * @param publicKey      base64url, 32 bytes, the Ed25519 key derived from the same Argon2id output
+     * @param challenge      base64url, 32 bytes, from {@code POST /v2/auth/upgrade/begin}
+     * @param signature      base64url, 64 bytes
+     * @param mfa            required when the account has an authenticator app, otherwise omitted
+     */
+    public record UpgradeRequest(String currentAuthKey, String publicKey, String challenge, String signature, MfaCode mfa) {
+    }
+
+    /**
+     * @param scheme the scheme the account is on after the call, {@code V2_PENDING}
+     */
+    public record UpgradeResponse(boolean ok, String scheme) {
+    }
 }

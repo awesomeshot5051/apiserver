@@ -20,23 +20,27 @@ public final class MfaDtos {
     public record MfaPollRequest(String mfaToken, String ceremonyId) {
     }
 
-    /** Proof, for a sensitive change, that the person at the keyboard knows the password. */
-    public record ReauthRequest(String currentAuthKey) {
+    /**
+     * Proof, for a sensitive change, that the person at the keyboard knows the password: {@code currentAuthKey} for an account
+     * on v1, {@code reauth} for an account on v2 (docs/LOGIN_V2_PLAN.md). The same two fields are on every request below that
+     * needs the password again.
+     */
+    public record ReauthRequest(String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     public record CodeRequest(String code) {
     }
 
-    public record PasskeyBeginRequest(String currentAuthKey, String name) {
+    public record PasskeyBeginRequest(String currentAuthKey, String name, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
-    public record PasskeyDeleteRequest(String currentAuthKey) {
+    public record PasskeyDeleteRequest(String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     public record CeremonyPollRequest(String ceremonyId) {
     }
 
-    public record EmailChangeRequest(String currentAuthKey, String email) {
+    public record EmailChangeRequest(String currentAuthKey, String email, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     /**
@@ -71,7 +75,7 @@ public final class MfaDtos {
     }
 
     /** @param enabled true to sign in with a passkey instead of the password */
-    public record PasswordlessRequest(String currentAuthKey, Boolean enabled) {
+    public record PasswordlessRequest(String currentAuthKey, Boolean enabled, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     /**

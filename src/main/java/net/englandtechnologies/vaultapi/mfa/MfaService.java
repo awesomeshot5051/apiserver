@@ -197,6 +197,31 @@ public class MfaService {
         log.info("Failed second factor for {} from {}", pending.user().username(), ip);
     }
 
+    /**
+     * @return true if the account has an authenticator app that is turned on, so a sensitive change that asks for a second factor
+     * again can be answered with a typed code (an account with only passkeys cannot type one: its session already came through one)
+     */
+    public boolean hasAuthenticatorApp(String userId) {
+        return mfa.findTotp(userId).filter(MfaRepository.TotpRow::confirmed).isPresent();
+    }
+
+    /**
+     * Checks a code typed by a person who is already signed in, and uses it up (an authenticator step is accepted once, a recovery
+     * code works once). It records nothing about failures: the caller decides what a wrong code costs.
+     *
+     * @param method {@code totp} or {@code recovery}; anything else is wrong
+     */
+    public boolean checkTypedCode(String userId, String method, String code, LocalDateTime now) {
+        if (method == null || code == null || code.length() > 64) {
+            return false;
+        }
+        return switch (method) {
+            case "totp" -> checkTotp(userId, code, now);
+            case "recovery" -> checkRecovery(userId, code, now);
+            default -> false;
+        };
+    }
+
     private boolean checkTotp(String userId, String code, LocalDateTime now) {
         Optional<MfaRepository.TotpRow> row = mfa.findTotp(userId).filter(MfaRepository.TotpRow::confirmed);
         if (row.isEmpty()) {
@@ -234,7 +259,7 @@ public class MfaService {
      */
     public TotpBeginResponse beginTotp(String authorization, MfaDtos.ReauthRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         if (mfa.findTotp(a.userId()).filter(MfaRepository.TotpRow::confirmed).isPresent()) {
             throw ApiException.badRequest(); // turn it off first
         }
@@ -274,7 +299,7 @@ public class MfaService {
 
     public OkResponse disableTotp(String authorization, MfaDtos.ReauthRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         if (mfaPolicy.requiredFor(a.user()) && mfa.passkeyCount(a.userId()) == 0) {
             throw ApiException.forbidden(); // a required second factor cannot be removed
         }
@@ -289,7 +314,7 @@ public class MfaService {
      */
     public RecoveryCodesResponse newRecoveryCodes(String authorization, MfaDtos.ReauthRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         if (!mfa.hasSecondFactor(a.userId())) {
             throw ApiException.badRequest(); // recovery codes only mean something next to a factor
         }
@@ -303,7 +328,7 @@ public class MfaService {
         if (body == null) {
             throw ApiException.badRequest();
         }
-        reauthenticate(a, body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body.currentAuthKey(), body.reauth(), remoteAddress);
         if (!passkeys.available()) {
             throw ApiException.unavailable();
         }
@@ -336,7 +361,7 @@ public class MfaService {
 
     public OkResponse deletePasskey(String authorization, String passkeyId, MfaDtos.PasskeyDeleteRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         boolean otherFactor = mfa.passkeyCount(a.userId()) > 1
                 || mfa.findTotp(a.userId()).filter(MfaRepository.TotpRow::confirmed).isPresent();
         if (mfaPolicy.requiredFor(a.user()) && !otherFactor) {
@@ -394,7 +419,7 @@ public class MfaService {
         if (body == null || body.enabled() == null) {
             throw ApiException.badRequest();
         }
-        reauthenticate(a, body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body.currentAuthKey(), body.reauth(), remoteAddress);
         if (body.enabled() && (!passkeys.available() || !settings.passkeyLoginAllowed() || mfa.passkeyCount(a.userId()) == 0)) {
             throw ApiException.badRequest();
         }
@@ -432,8 +457,8 @@ public class MfaService {
         return new Account(user.id(), user, session);
     }
 
-    private void reauthenticate(Account a, String currentAuthKey, String remoteAddress) {
-        reauth.require(a.userId(), currentAuthKey, remoteAddress);
+    private void reauthenticate(Account a, String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof proof, String remoteAddress) {
+        reauth.require(a.userId(), currentAuthKey, proof, remoteAddress);
     }
 
     /**
