@@ -110,6 +110,13 @@ public final class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.BAD_REQUEST, "vault_slot_required", 0);
     }
 
+    /**
+     * The path is not served here, for example the v2 login on a server that has not been given a server id.
+     */
+    public static ApiException notFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "not_found", 0);
+    }
+
     public static ApiException unavailable() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable", 0);
     }

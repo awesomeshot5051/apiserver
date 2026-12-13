@@ -123,17 +123,7 @@ public class AuthService {
         LocalDateTime now = now();
 
         // 1. Rate limits first, before any hashing work.
-        String key = RateLimiters.limiterKey(remoteAddress);
-        SlidingWindowLimiter.Decision perIp = limiters.loginPerIp.tryAcquire(key);
-        SlidingWindowLimiter.Decision global = perIp.allowed() ? limiters.loginGlobal.tryAcquire("global") : perIp;
-        if (!perIp.allowed() || !global.allowed()) {
-            SlidingWindowLimiter.Decision denied = perIp.allowed() ? global : perIp;
-            if (denied.firstRejection()) {
-                attempts.insert(secrets.usernameHash(normalized.orElse("")), null, ip, AttemptOutcome.RATE_LIMITED, now);
-                log.warn("Login rate limit reached for {}", perIp.allowed() ? "all clients" : "client " + ip);
-            }
-            throw ApiException.rateLimited(denied.retryAfterSeconds());
-        }
+        enforceLoginLimits(remoteAddress, normalized, ip, now);
 
         // 2. Input validation. These checks do not depend on whether the account exists.
         String username = normalized.orElseThrow(ApiException::badRequest);
@@ -165,30 +155,61 @@ public class AuthService {
             throw ApiException.invalidCredentials();
         }
         if (!matches) {
-            // One transaction, so a wrong password costs exactly one database commit, the same as
-            // the unknown, disabled and locked cases that only write the audit row.
-            tx.executeWithoutResult(status -> {
-                users.recordFailure(user.id(), now);
-                attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
-            });
+            recordBadCredentials(user, usernameHash, ip, now);
             log.info("Failed login for {} from {}", username, ip);
             throw ApiException.invalidCredentials();
         }
 
-        // 4. The key is right. With a second factor on the account the person is not signed in yet: the
-        // failure counters stay as they are (so guessing the second factor is limited like guessing the
-        // password) and a short-lived challenge is handed out instead of a session.
+        // 4 and 5. The key is right: a second factor if the account has one, otherwise a session.
         String upgradedHash = hasher.needsRehash(user.authHash()) ? hasher.hash(authKeyText) : null;
+        return completeLogin(user, ip, usernameHash, upgradedHash, now);
+    }
+
+    /**
+     * Applies the login rate limits, per address and in total, the same for every login protocol. A refusal is
+     * audited once per window (the first rejection) and ends the request.
+     */
+    void enforceLoginLimits(String remoteAddress, Optional<String> normalizedUsername, String ip, LocalDateTime now) {
+        String key = RateLimiters.limiterKey(remoteAddress);
+        SlidingWindowLimiter.Decision perIp = limiters.loginPerIp.tryAcquire(key);
+        SlidingWindowLimiter.Decision global = perIp.allowed() ? limiters.loginGlobal.tryAcquire("global") : perIp;
+        if (!perIp.allowed() || !global.allowed()) {
+            SlidingWindowLimiter.Decision denied = perIp.allowed() ? global : perIp;
+            if (denied.firstRejection()) {
+                attempts.insert(secrets.usernameHash(normalizedUsername.orElse("")), null, ip, AttemptOutcome.RATE_LIMITED, now);
+                log.warn("Login rate limit reached for {}", perIp.allowed() ? "all clients" : "client " + ip);
+            }
+            throw ApiException.rateLimited(denied.retryAfterSeconds());
+        }
+    }
+
+    /**
+     * Records one wrong credential for an existing, active, unlocked account. One transaction, so a wrong password costs
+     * exactly one database commit, the same as the unknown, disabled and locked cases that only write the audit row.
+     */
+    void recordBadCredentials(UserRow user, byte[] usernameHash, String ip, LocalDateTime now) {
+        tx.executeWithoutResult(status -> {
+            users.recordFailure(user.id(), now);
+            attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
+        });
+    }
+
+    /**
+     * The last step of a login that proved the password, whichever protocol proved it. With a second factor on the account
+     * the person is not signed in yet: the failure counters stay as they are (so guessing the second factor is limited like
+     * guessing the password) and a short-lived challenge is handed out instead of a session.
+     *
+     * @param upgradedHash a replacement v1 verifier hash to store, or null
+     */
+    LoginOutcome completeLogin(UserRow user, String ip, byte[] usernameHash, String upgradedHash, LocalDateTime now) {
         Optional<AuthDtos.MfaRequiredResponse> challenge = mfaGate.challengeFor(user.id(), ip, now);
         if (challenge.isPresent()) {
             if (upgradedHash != null) {
                 users.replaceAuthHash(user.id(), upgradedHash);
             }
-            log.info("Password accepted for {} from {}, second factor required", username, ip);
+            log.info("Password accepted for {} from {}, second factor required", user.username(), ip);
             return challenge.get();
         }
-
-        // 5. Success.
         return issuer.issue(user, ip, usernameHash, upgradedHash, now);
     }
 

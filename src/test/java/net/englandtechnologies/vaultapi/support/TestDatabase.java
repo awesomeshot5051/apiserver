@@ -61,7 +61,7 @@ public final class TestDatabase {
      */
     public static synchronized void reset() {
         start();
-        execute("DELETE FROM sessions", "DELETE FROM login_attempts", "DELETE FROM messages",
+        execute("DELETE FROM sessions", "DELETE FROM login_attempts", "DELETE FROM auth_exchanges", "DELETE FROM messages",
                 "DELETE FROM system_settings", "DELETE FROM user_attributes", "DELETE FROM user_templates",
                 "DELETE FROM system_owner", "DELETE FROM users",
                 "DELETE FROM attribute_templates WHERE name NOT IN ('user', 'admin')",

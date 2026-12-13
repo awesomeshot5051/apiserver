@@ -22,6 +22,8 @@ public class RateLimiters {
     public final SlidingWindowLimiter loginPerIp;
     public final SlidingWindowLimiter loginGlobal;
     public final SlidingWindowLimiter preloginPerIp;
+    /** Challenges of the v2 login, from all clients: every challenge is a database row, so the total is bounded. */
+    public final SlidingWindowLimiter challengeGlobal;
     public final SlidingWindowLimiter keepalivePerIp;
     public final SlidingWindowLimiter healthPerIp;
     /** Public account parameters (KDF defaults). Fixed limit, not configurable. */
@@ -37,6 +39,7 @@ public class RateLimiters {
         this.loginPerIp = new SlidingWindowLimiter(l.loginPerIpPerMinute(), MINUTE);
         this.loginGlobal = new SlidingWindowLimiter(l.loginGlobalPerMinute(), MINUTE);
         this.preloginPerIp = new SlidingWindowLimiter(l.preloginPerIpPerMinute(), MINUTE);
+        this.challengeGlobal = new SlidingWindowLimiter(l.loginGlobalPerMinute(), MINUTE);
         this.keepalivePerIp = new SlidingWindowLimiter(l.keepalivePerIpPerMinute(), MINUTE);
         this.healthPerIp = new SlidingWindowLimiter(l.healthPerIpPerMinute(), MINUTE);
         this.kdfDefaultsPerIp = new SlidingWindowLimiter(30, MINUTE);
@@ -49,6 +52,7 @@ public class RateLimiters {
         loginPerIp.cleanup();
         loginGlobal.cleanup();
         preloginPerIp.cleanup();
+        challengeGlobal.cleanup();
         keepalivePerIp.cleanup();
         healthPerIp.cleanup();
         kdfDefaultsPerIp.cleanup();

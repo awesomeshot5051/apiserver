@@ -41,6 +41,7 @@ CREATE TABLE `auth_exchanges` (
 -- install_id holds the base64url SHA-256 thumbprint (43 characters) of the key a session is bound to. Not written yet.
 ALTER TABLE `sessions` ADD KEY `ix_sessions_install` (`install_id`);
 
--- A v2 login whose challenge was unknown, used, expired or meant for another purpose or name.
+-- BAD_CHALLENGE: a v2 login whose challenge was unknown, used, expired or meant for another purpose or name.
+-- SCHEME_MISMATCH: a v2 login for an account that has no v2 key yet. It is not a wrong password and is not counted.
 ALTER TABLE `login_attempts`
-  MODIFY `outcome` enum('SUCCESS','BAD_CREDENTIALS','UNKNOWN_USER','DISABLED','LOCKED','RATE_LIMITED','MFA_FAILED','BAD_CHALLENGE') NOT NULL;
+  MODIFY `outcome` enum('SUCCESS','BAD_CREDENTIALS','UNKNOWN_USER','DISABLED','LOCKED','RATE_LIMITED','MFA_FAILED','BAD_CHALLENGE','SCHEME_MISMATCH') NOT NULL;
