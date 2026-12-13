@@ -27,7 +27,7 @@ public final class TestDatabase {
         if (container != null) {
             return;
         }
-        container = new MariaDBContainer("mariadb:12").withDatabaseName("etvaultguard");
+        container = new MariaDBContainer("mariadb:12.3.4").withDatabaseName("etvaultguard");
         container.start();
         Flyway.configure()
                 .dataSource(container.getJdbcUrl(), "root", container.getPassword())
