@@ -1,6 +1,7 @@
 package net.englandtechnologies.vaultapi.auth;
 
 import net.englandtechnologies.vaultapi.config.VaultProperties;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -21,7 +22,28 @@ public class UserRepository {
 
     private static final String SELECT_COLUMNS =
             "SELECT id, username, display_name, kdf_salt, kdf_version, kdf_iterations, kdf_memory_kib, "
-                    + "kdf_parallelism, auth_hash, status, must_change_password, locked_until, mfa_required, passkey_login FROM users ";
+                    + "kdf_parallelism, auth_hash, status, must_change_password, locked_until, mfa_required, passkey_login, "
+                    + "auth_scheme, sig_public_key, sig_key_id FROM users ";
+
+    private static final RowMapper<UserRow> USER_ROW = (rs, n) -> {
+        int keyIdValue = rs.getInt("sig_key_id");
+        Integer keyId = rs.wasNull() ? null : keyIdValue; // wasNull() refers to the column read just before it
+        return new UserRow(
+                rs.getString("id"),
+                rs.getString("username"),
+                rs.getString("display_name"),
+                rs.getBytes("kdf_salt"),
+                new KdfParams(rs.getInt("kdf_version"), rs.getInt("kdf_iterations"),
+                        rs.getInt("kdf_memory_kib"), rs.getInt("kdf_parallelism")),
+                rs.getString("auth_hash"),
+                rs.getString("status"),
+                rs.getBoolean("must_change_password"),
+                rs.getObject("locked_until", LocalDateTime.class),
+                rs.getBoolean("mfa_required"), rs.getBoolean("passkey_login"),
+                AuthScheme.valueOf(rs.getString("auth_scheme")),
+                rs.getBytes("sig_public_key"),
+                keyId);
+    };
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -36,36 +58,14 @@ public class UserRepository {
     public Optional<UserRow> findByUsername(String canonicalUsername) {
         return jdbc.sql(SELECT_COLUMNS + "WHERE username = ?")
                 .param(canonicalUsername)
-                .query((rs, n) -> new UserRow(
-                        rs.getString("id"),
-                        rs.getString("username"),
-                        rs.getString("display_name"),
-                        rs.getBytes("kdf_salt"),
-                        new KdfParams(rs.getInt("kdf_version"), rs.getInt("kdf_iterations"),
-                                rs.getInt("kdf_memory_kib"), rs.getInt("kdf_parallelism")),
-                        rs.getString("auth_hash"),
-                        rs.getString("status"),
-                        rs.getBoolean("must_change_password"),
-                        rs.getObject("locked_until", LocalDateTime.class),
-                        rs.getBoolean("mfa_required"), rs.getBoolean("passkey_login")))
+                .query(USER_ROW)
                 .optional();
     }
 
     public Optional<UserRow> findById(String id) {
         return jdbc.sql(SELECT_COLUMNS + "WHERE id = ?")
                 .param(id)
-                .query((rs, n) -> new UserRow(
-                        rs.getString("id"),
-                        rs.getString("username"),
-                        rs.getString("display_name"),
-                        rs.getBytes("kdf_salt"),
-                        new KdfParams(rs.getInt("kdf_version"), rs.getInt("kdf_iterations"),
-                                rs.getInt("kdf_memory_kib"), rs.getInt("kdf_parallelism")),
-                        rs.getString("auth_hash"),
-                        rs.getString("status"),
-                        rs.getBoolean("must_change_password"),
-                        rs.getObject("locked_until", LocalDateTime.class),
-                        rs.getBoolean("mfa_required"), rs.getBoolean("passkey_login")))
+                .query(USER_ROW)
                 .optional();
     }
 

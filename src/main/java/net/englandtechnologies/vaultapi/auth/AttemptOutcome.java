@@ -12,5 +12,7 @@ public enum AttemptOutcome {
     LOCKED,
     RATE_LIMITED,
     /** The password was right but the second factor was not. */
-    MFA_FAILED
+    MFA_FAILED,
+    /** A v2 login whose challenge was unknown, used, expired, or meant for another purpose or name. */
+    BAD_CHALLENGE
 }
