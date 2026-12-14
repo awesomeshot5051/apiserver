@@ -1,5 +1,6 @@
 package net.englandtechnologies.vaultapi.auth;
 
+import net.englandtechnologies.vaultapi.config.LoginV2Settings;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -26,7 +27,20 @@ public class V2Json {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .build();
 
+    private final LoginV2Settings settings;
+
+    public V2Json(LoginV2Settings settings) {
+        this.settings = settings;
+    }
+
+    /**
+     * @throws ApiException not_found when the v2 login is off (checked before the body is looked at, so a server that does not
+     *                      serve v2 answers every v2 request the same way whatever it contains), bad_request for any fault
+     */
     public <T> T read(String body, Class<T> type) {
+        if (!settings.active()) {
+            throw ApiException.notFound();
+        }
         if (body == null || body.isBlank()) {
             throw ApiException.badRequest();
         }

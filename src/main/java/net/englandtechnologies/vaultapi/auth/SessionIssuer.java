@@ -55,15 +55,18 @@ public class SessionIssuer {
 
     /**
      * @param upgradedHash a replacement verifier hash, or null to keep the stored one
+     * @param installId    the thumbprint of the install key the session is bound to (from {@code BindingPolicy}), or null for an
+     *                     unbound session. A required argument, so no sign-in can create a session and forget to decide.
      */
-    public LoginResponse issue(UserRow user, String ip, byte[] usernameHash, String upgradedHash, LocalDateTime now) {
+    public LoginResponse issue(UserRow user, String ip, byte[] usernameHash, String upgradedHash, String installId,
+                               LocalDateTime now) {
         users.recordSuccess(user.id(), now, upgradedHash);
 
         String token = newToken();
         LocalDateTime idleExpires = now.plus(sessionConfig.idleTimeout());
         LocalDateTime absoluteExpires = now.plus(sessionConfig.absoluteLifetime());
         sessions.insert(sha256(token), user.id(), now, idleExpires.isBefore(absoluteExpires) ? idleExpires : absoluteExpires,
-                absoluteExpires, ip);
+                absoluteExpires, ip, null, installId);
         attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.SUCCESS, now);
         log.info("Login succeeded for {} from {}", user.username(), ip);
 

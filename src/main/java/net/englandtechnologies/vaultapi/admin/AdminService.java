@@ -654,8 +654,10 @@ public class AdminService {
             absolute = session.absoluteExpiresAt(); // a switched session never outlives the SuperAdmin's own
         }
         LocalDateTime idle = now.plus(sessionConfig.idleTimeout());
+        // The switched session is bound to the key of the SuperAdmin's own session (the one that just proved itself with it), or is
+        // unbound exactly when that one is. It never gets a key of its own choosing.
         sessions.insert(sha256(token), target.id(), now, idle.isBefore(absolute) ? idle : absolute, absolute, ip,
-                session.userId());
+                session.userId(), session.installId());
         log.warn("SuperAdmin {} switched to user {} from {}", actor.username(), target.username(), ip);
 
         return new LoginResponse(true, token, absolute.toInstant(ZoneOffset.UTC).toEpochMilli(),

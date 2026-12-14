@@ -37,10 +37,11 @@ public final class LoginV2Dtos {
     /**
      * @param username          what the person typed
      * @param challenge         the challenge from {@code begin}
-     * @param signature         64 bytes, Ed25519 over the transcript of docs/LOGIN_V2_PLAN.md
-     * @param installThumbprint the thumbprint of the install key the session is to be bound to, or absent
+     * @param signature         64 bytes, Ed25519 over the transcript of docs/LOGIN_V2_PLAN.md. The install key the session is
+     *                          bound to is not a field of the body: it is the key of the DPoP proof on the request itself, which
+     *                          the server has checked, and its thumbprint is part of what is signed.
      */
-    public record LoginRequest(String username, String challenge, String signature, String installThumbprint) {
+    public record LoginRequest(String username, String challenge, String signature) {
     }
 
     /**

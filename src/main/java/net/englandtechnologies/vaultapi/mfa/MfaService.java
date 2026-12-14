@@ -20,6 +20,7 @@ import net.englandtechnologies.vaultapi.mfa.MfaDtos.PasskeyInfo;
 import net.englandtechnologies.vaultapi.mfa.MfaDtos.RecoveryCodesResponse;
 import net.englandtechnologies.vaultapi.mfa.MfaDtos.SecurityStatusResponse;
 import net.englandtechnologies.vaultapi.mfa.MfaDtos.TotpBeginResponse;
+import net.englandtechnologies.vaultapi.sessionBinding.BindingPolicy;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,12 +79,14 @@ public class MfaService {
     private final TransactionTemplate tx;
     private final SecureRandom random;
     private final Clock clock;
+    private final BindingPolicy binding;
 
     public MfaService(MfaRepository mfa, AuthService auth, SessionIssuer issuer, Reauthenticator reauth, UserRepository users,
                       LoginAttemptRepository attempts, ServerSecrets secrets, SecretBox box,
                       PasskeyService passkeys, EmailSender email, RateLimiters limiters,
                       MfaPolicy mfaPolicy, SystemSettingsRepository settings,
-                      TransactionTemplate tx, SecureRandom random, Clock clock) {
+                      TransactionTemplate tx, SecureRandom random, Clock clock, BindingPolicy binding) {
+        this.binding = binding;
         this.mfaPolicy = mfaPolicy;
         this.settings = settings;
         this.mfa = mfa;
@@ -115,6 +118,7 @@ public class MfaService {
         String ip = ClientAddress.forStorage(remoteAddress);
         LocalDateTime now = now();
         Pending pending = pending(mfaToken, now);
+        String installId = binding.installIdForSecondStep(pending.installId());
 
         boolean ok;
         switch (method) {
@@ -127,7 +131,7 @@ public class MfaService {
             throw ApiException.invalidCredentials();
         }
         mfa.deleteChallenge(pending.tokenHash());
-        return issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, now);
+        return issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, installId, now);
     }
 
     /**
@@ -153,6 +157,7 @@ public class MfaService {
         String ip = ClientAddress.forStorage(remoteAddress);
         LocalDateTime now = now();
         Pending pending = pending(mfaToken, now);
+        String installId = binding.installIdForSecondStep(pending.installId());
         PasskeyService.LoginPoll poll = passkeys.pollLogin(ceremonyId, pending.tokenHash(), now);
         return switch (poll) {
             case PENDING -> new MfaDtos.PendingResponse(true, "PENDING");
@@ -162,12 +167,12 @@ public class MfaService {
             }
             case DONE -> {
                 mfa.deleteChallenge(pending.tokenHash());
-                yield issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, now);
+                yield issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, installId, now);
             }
         };
     }
 
-    private record Pending(UserRow user, byte[] tokenHash) {
+    private record Pending(UserRow user, byte[] tokenHash, String installId) {
     }
 
     /**
@@ -182,7 +187,7 @@ public class MfaService {
             mfa.deleteChallenge(tokenHash);
             throw ApiException.invalidCredentials();
         }
-        return new Pending(user, tokenHash);
+        return new Pending(user, tokenHash, challenge.installId());
     }
 
     private void failSecondStep(Pending pending, String ip, LocalDateTime now) {
@@ -395,6 +400,7 @@ public class MfaService {
         throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
         String ip = ClientAddress.forStorage(remoteAddress);
         LocalDateTime now = now();
+        String installId = binding.installIdForNewSession();
         PasskeyService.PasswordlessPoll poll = passkeys.pollPasswordless(ceremonyId, pollToken, now);
         return switch (poll.status()) {
             case PENDING -> new MfaDtos.PendingResponse(true, "PENDING");
@@ -404,7 +410,7 @@ public class MfaService {
                 if (!passkeys.passwordlessEligible(user, now)) {
                     throw ApiException.invalidCredentials();
                 }
-                yield issuer.issue(user, ip, secrets.usernameHash(user.username()), null, now);
+                yield issuer.issue(user, ip, secrets.usernameHash(user.username()), null, installId, now);
             }
         };
     }

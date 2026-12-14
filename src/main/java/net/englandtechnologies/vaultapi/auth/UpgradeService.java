@@ -136,7 +136,7 @@ public class UpgradeService {
 
         // 4. The new key must have signed for this request: this challenge, this name, and the account's current salt and cost.
         byte[] transcript = new LoginTranscript(LoginTranscript.Purpose.REGISTER, LoginTranscript.PROTOCOL_VERSION,
-                LoginTranscript.SCHEME_SIG, settings.serverId(), user.username(), challenge, publicKey, "", user.kdfSalt(),
+                LoginTranscript.SCHEME_SIG, settings.serverId(), user.username(), challenge, publicKey, session.installId() == null ? "" : session.installId(), user.kdfSalt(),
                 user.kdf()).encode();
         if (!Ed25519Verifier.verify(publicKey, transcript, signature)) {
             throw ApiException.badRequest();

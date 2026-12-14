@@ -1,6 +1,7 @@
 package net.englandtechnologies.vaultapi.auth;
 
 import net.englandtechnologies.vaultapi.config.LoginV2Settings;
+import net.englandtechnologies.vaultapi.sessionBinding.RequestBinding;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,10 +45,11 @@ public class Reauthenticator {
     private final Clock clock;
     private final LoginChallengeService challenges;
     private final LoginV2Settings settings;
+    private final RequestBinding requestBinding;
 
     public Reauthenticator(UserRepository users, LoginAttemptRepository attempts, ServerHasher hasher,
                            ServerSecrets secrets, RateLimiters limiters, TransactionTemplate tx, Clock clock,
-                           LoginChallengeService challenges, LoginV2Settings settings) {
+                           LoginChallengeService challenges, LoginV2Settings settings, RequestBinding requestBinding) {
         this.users = users;
         this.attempts = attempts;
         this.hasher = hasher;
@@ -57,6 +59,7 @@ public class Reauthenticator {
         this.clock = clock;
         this.challenges = challenges;
         this.settings = settings;
+        this.requestBinding = requestBinding;
     }
 
     /**
@@ -129,8 +132,8 @@ public class Reauthenticator {
         // Use the challenge up first, so a failed attempt burns it and a second try with the same message finds nothing.
         boolean challengeOk = challenges.consume(ExchangePurpose.REAUTH, challenge, user.username(), now);
         byte[] transcript = new LoginTranscript(LoginTranscript.Purpose.REAUTH, LoginTranscript.PROTOCOL_VERSION,
-                LoginTranscript.SCHEME_SIG, settings.serverId(), user.username(), challenge, user.sigPublicKey(), "",
-                user.kdfSalt(), user.kdf()).encode();
+                LoginTranscript.SCHEME_SIG, settings.serverId(), user.username(), challenge, user.sigPublicKey(),
+                requestBinding.sessionThumbprint(), user.kdfSalt(), user.kdf()).encode();
         boolean signatureOk = Ed25519Verifier.verify(user.sigPublicKey(), transcript, signature);
 
         if (!challengeOk) {
@@ -155,7 +158,8 @@ public class Reauthenticator {
             return false;
         }
         byte[] transcript = new LoginTranscript(LoginTranscript.Purpose.REGISTER, LoginTranscript.PROTOCOL_VERSION,
-                LoginTranscript.SCHEME_SIG, settings.serverId(), user.username(), challenge, newPublicKey, "", newSalt, newKdf).encode();
+                LoginTranscript.SCHEME_SIG, settings.serverId(), user.username(), challenge, newPublicKey,
+                requestBinding.sessionThumbprint(), newSalt, newKdf).encode();
         return Ed25519Verifier.verify(newPublicKey, transcript, signature);
     }
 

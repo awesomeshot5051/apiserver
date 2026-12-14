@@ -124,6 +124,27 @@ public final class Api {
         return send(MockMvcRequestBuilders.delete(path), token, null);
     }
 
+    /**
+     * Sends any request with exactly the headers given (so a test can send a DPoP proof, a digest or a scheme of its choosing).
+     * A body, if there is one, is sent as JSON.
+     */
+    public MvcResult exchange(String method, String path, java.util.Map<String, String> headers, String body) {
+        MockHttpServletRequestBuilder builder = MockMvcRequestBuilders.request(org.springframework.http.HttpMethod.valueOf(method), path)
+                .accept(MediaType.APPLICATION_JSON).with((MockHttpServletRequest r) -> {
+                    r.setRemoteAddr(remoteAddress);
+                    return r;
+                });
+        headers.forEach(builder::header);
+        if (body != null) {
+            builder.contentType(MediaType.APPLICATION_JSON).content(body);
+        }
+        try {
+            return mvc.perform(builder).andReturn();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Sends a request with a custom header (for example CF-Connecting-IP). */
     public MvcResult postWithHeader(String path, String body, String header, String value) {
         return send(MockMvcRequestBuilders.post(path).header(header, value), null, body);

@@ -7,6 +7,7 @@ import net.englandtechnologies.vaultapi.auth.AuthDtos.LoginOutcome;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.OkResponse;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.PreloginResponse;
 import net.englandtechnologies.vaultapi.config.VaultProperties;
+import net.englandtechnologies.vaultapi.sessionBinding.BindingPolicy;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,6 +67,7 @@ public class AuthService {
     private final Clock clock;
     private final TransactionTemplate tx;
     private final net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings;
+    private final BindingPolicy binding;
 
     public AuthService(UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                        ServerHasher hasher, ServerSecrets secrets, KdfProfileCache kdfProfiles,
@@ -73,7 +75,7 @@ public class AuthService {
                        SessionIssuer issuer, MfaLoginGate mfaGate, MfaPolicy mfaPolicy,
                        SystemSettingsRepository settings, RateLimiters limiters, VaultProperties properties,
                        Clock clock, TransactionTemplate tx,
-                       net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings) {
+                       net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings, BindingPolicy binding) {
         this.users = users;
         this.sessions = sessions;
         this.attempts = attempts;
@@ -90,6 +92,7 @@ public class AuthService {
         this.clock = clock;
         this.tx = tx;
         this.loginSettings = loginSettings;
+        this.binding = binding;
     }
 
     // ------------------------------------------------------------------ prelogin
@@ -213,7 +216,10 @@ public class AuthService {
      * @param upgradedHash a replacement v1 verifier hash to store, or null
      */
     LoginOutcome completeLogin(UserRow user, String ip, byte[] usernameHash, String upgradedHash, LocalDateTime now) {
-        Optional<AuthDtos.MfaRequiredResponse> challenge = mfaGate.challengeFor(user.id(), ip, now);
+        // Decide the binding first: with unbound sign-ins switched off, a sign-in without an install key ends here, before a
+        // second-factor challenge or a session exists.
+        String installId = binding.installIdForNewSession();
+        Optional<AuthDtos.MfaRequiredResponse> challenge = mfaGate.challengeFor(user.id(), ip, installId, now);
         if (challenge.isPresent()) {
             if (upgradedHash != null) {
                 users.replaceAuthHash(user.id(), upgradedHash);
@@ -221,7 +227,7 @@ public class AuthService {
             log.info("Password accepted for {} from {}, second factor required", user.username(), ip);
             return challenge.get();
         }
-        return issuer.issue(user, ip, usernameHash, upgradedHash, now);
+        return issuer.issue(user, ip, usernameHash, upgradedHash, installId, now);
     }
 
     // ------------------------------------------------------------------ keepalive and logout
@@ -234,7 +240,8 @@ public class AuthService {
         throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
 
         LocalDateTime now = now();
-        byte[] tokenHash = tokenHashFrom(authorizationHeader);
+        Presented presented = presented(authorizationHeader);
+        byte[] tokenHash = presented.hash();
         SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now)
                 .orElseThrow(ApiException::invalidSession);
 
@@ -244,6 +251,7 @@ public class AuthService {
             sessions.revoke(tokenHash, now);
             throw ApiException.invalidSession();
         }
+        binding.check(presented.scheme(), session.installId(), session.userId());
 
         LocalDateTime newIdle = min(now.plus(sessionConfig.idleTimeout()), session.absoluteExpiresAt());
         sessions.touch(tokenHash, now, newIdle);
@@ -255,7 +263,8 @@ public class AuthService {
     /**
      * A resolved session: who it belongs to and which token it is.
      */
-    public record AuthenticatedSession(String userId, byte[] tokenHash, String impersonatorId, LocalDateTime absoluteExpiresAt) {
+    public record AuthenticatedSession(String userId, byte[] tokenHash, String impersonatorId, LocalDateTime absoluteExpiresAt,
+                                       String installId) {
         public boolean isImpersonated() {
             return impersonatorId != null;
         }
@@ -283,14 +292,18 @@ public class AuthService {
      * needs in order to satisfy it: security settings, email, and changing the password.
      */
     public AuthenticatedSession authenticateForSecuritySetup(String authorizationHeader) {
-        byte[] tokenHash = tokenHashFrom(authorizationHeader);
+        Presented presented = presented(authorizationHeader);
+        byte[] tokenHash = presented.hash();
         SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now())
                 .orElseThrow(ApiException::invalidSession);
         Optional<UserRow> user = users.findById(session.userId());
         if (user.isEmpty() || !user.get().isActive()) {
             throw ApiException.invalidSession();
         }
-        return new AuthenticatedSession(session.userId(), tokenHash, session.impersonatorId(), session.absoluteExpiresAt());
+        // The binding of the session to an install key, and the rules for sessions that have none (docs/LOGIN_V2_PLAN.md 6.4).
+        binding.check(presented.scheme(), session.installId(), session.userId());
+        return new AuthenticatedSession(session.userId(), tokenHash, session.impersonatorId(), session.absoluteExpiresAt(),
+                session.installId());
     }
 
     /**
@@ -304,8 +317,10 @@ public class AuthService {
         throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
 
         LocalDateTime now = now();
-        byte[] tokenHash = tokenHashFrom(authorizationHeader);
-        sessions.findActive(tokenHash, now).orElseThrow(ApiException::invalidSession);
+        Presented presented = presented(authorizationHeader);
+        byte[] tokenHash = presented.hash();
+        SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now).orElseThrow(ApiException::invalidSession);
+        binding.check(presented.scheme(), session.installId(), session.userId());
         sessions.revoke(tokenHash, now);
         return new OkResponse(true);
     }
@@ -318,15 +333,28 @@ public class AuthService {
         }
     }
 
-    private byte[] tokenHashFrom(String authorizationHeader) {
-        if (authorizationHeader == null || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+    /** The token a request presented, and the scheme it used ("Bearer", or "DPoP" for a session bound to an install key). */
+    private record Presented(String scheme, byte[] hash) {
+    }
+
+    private Presented presented(String authorizationHeader) {
+        String scheme;
+        int skip;
+        if (authorizationHeader != null && authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            scheme = "Bearer";
+            skip = 7;
+        } else if (authorizationHeader != null && loginSettings.bindingActive()
+                && authorizationHeader.regionMatches(true, 0, "DPoP ", 0, 5)) {
+            scheme = "DPoP";
+            skip = 5;
+        } else {
             throw ApiException.invalidSession();
         }
-        String token = authorizationHeader.substring(7).trim();
+        String token = authorizationHeader.substring(skip).trim();
         if (decodeFixed(token, TOKEN_BYTES).isEmpty()) {
             throw ApiException.invalidSession();
         }
-        return sha256(token);
+        return new Presented(scheme, sha256(token));
     }
 
     private static Optional<byte[]> decodeFixed(String text, int expectedBytes) {

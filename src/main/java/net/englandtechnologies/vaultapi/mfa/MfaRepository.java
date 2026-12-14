@@ -162,19 +162,26 @@ public class MfaRepository {
 
     // ------------------------------------------------------------------ challenge between the two sign-in steps
 
-    public record Challenge(String userId, int attempts) {
+    /**
+     * @param installId the thumbprint of the install key the first step was bound to, or null if it was not bound
+     */
+    public record Challenge(String userId, int attempts, String installId) {
     }
 
-    public void insertChallenge(byte[] tokenHash, String userId, String ip, LocalDateTime now, LocalDateTime expiresAt) {
-        jdbc.sql("INSERT INTO mfa_challenges (token_hash, user_id, source_ip, attempts, created_at, expires_at) "
-                        + "VALUES (?, ?, ?, 0, ?, ?)")
-                .param(tokenHash).param(userId).param(ip).param(now).param(expiresAt).update();
+    public void insertChallenge(byte[] tokenHash, String userId, String ip, String installId, LocalDateTime now,
+                                LocalDateTime expiresAt) {
+        jdbc.sql("INSERT INTO mfa_challenges (token_hash, user_id, source_ip, install_id, attempts, created_at, expires_at) "
+                        + "VALUES (?, ?, ?, ?, 0, ?, ?)")
+                .param(tokenHash).param(userId).param(ip)
+                .param(installId == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARCHAR, null) : installId)
+                .param(now).param(expiresAt).update();
     }
 
     public Optional<Challenge> findChallenge(byte[] tokenHash, LocalDateTime now) {
-        return jdbc.sql("SELECT user_id, attempts FROM mfa_challenges WHERE token_hash = ? AND expires_at > ?")
+        return jdbc.sql("SELECT user_id, attempts, install_id FROM mfa_challenges WHERE token_hash = ? AND expires_at > ?")
                 .param(tokenHash).param(now)
-                .query((rs, n) -> new Challenge(rs.getString("user_id"), rs.getInt("attempts"))).optional();
+                .query((rs, n) -> new Challenge(rs.getString("user_id"), rs.getInt("attempts"), rs.getString("install_id")))
+                .optional();
     }
 
     /**

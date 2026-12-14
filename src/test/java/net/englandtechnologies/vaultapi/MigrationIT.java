@@ -61,8 +61,8 @@ class MigrationIT {
         createDatabase("fresh");
         MigrateResult result = flyway("fresh", false, null).migrate();
         assertTrue(result.success);
-        assertEquals(10, result.migrationsExecuted);
-        assertEquals("10", scalar("fresh", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
+        assertEquals(11, result.migrationsExecuted);
+        assertEquals("11", scalar("fresh", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
         assertEquals("17", scalar("fresh", "SELECT COUNT(*) FROM attribute_definitions WHERE is_custom = 0"));
         assertEquals("17", scalar("fresh", "SELECT COUNT(*) FROM policies"));
         assertEquals("2", scalar("fresh", "SELECT COUNT(*) FROM attribute_templates"));
@@ -83,9 +83,9 @@ class MigrationIT {
         MigrateResult result = flyway("prodlike", true, null).migrate();
 
         assertTrue(result.success);
-        assertEquals(8, result.migrationsExecuted, "only V3 to V10 must run");
+        assertEquals(9, result.migrationsExecuted, "only V3 to V11 must run");
         assertEquals("2", scalar("prodlike", "SELECT version FROM flyway_schema_history WHERE type = 'BASELINE'"));
-        assertEquals("10", scalar("prodlike", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
+        assertEquals("11", scalar("prodlike", "SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history"));
         assertEquals("1", scalar("prodlike", "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='prodlike' AND table_name='attribute_definitions' AND column_name='is_custom'"));
     }
 
@@ -159,7 +159,7 @@ class MigrationIT {
                         + "(UUID(), 'old2', 'Old Two', RANDOM_BYTES(16), 3, 65536, 4, '$argon2id$stored-hash-two', NOW(), NOW())");
         String before = scalar("v9rows", "SELECT GROUP_CONCAT(CONCAT(username, ':', auth_hash, ':', HEX(kdf_salt)) ORDER BY username) FROM users");
 
-        MigrateResult result = flyway("v9rows", false, null).migrate();
+        MigrateResult result = flyway("v9rows", false, "10").migrate();
 
         assertTrue(result.success);
         assertEquals(1, result.migrationsExecuted, "only V10 must run");
@@ -167,6 +167,24 @@ class MigrationIT {
         assertEquals("2", scalar("v9rows", "SELECT COUNT(*) FROM users WHERE sig_public_key IS NULL AND sig_key_id IS NULL AND v2_upgraded_at IS NULL"));
         assertEquals(before, scalar("v9rows", "SELECT GROUP_CONCAT(CONCAT(username, ':', auth_hash, ':', HEX(kdf_salt)) ORDER BY username) FROM users"),
                 "usernames, hashes and salts are untouched");
+    }
+
+    @Test
+    void aV10DatabaseGetsTheSessionBindingColumnWithoutChangingAnyRow() {
+        createDatabase("v10rows");
+        flyway("v10rows", false, "10").migrate();
+        TestDatabase.execute(
+                String.format(USER_INSERT, "v10rows", "alice", "'hash'", "V1", "NULL"),
+                "INSERT INTO v10rows.mfa_challenges (token_hash, user_id, source_ip, attempts, created_at, expires_at) "
+                        + "SELECT RANDOM_BYTES(32), id, '10.0.0.1', 0, NOW(3), NOW(3) + INTERVAL 5 MINUTE FROM v10rows.users WHERE username = 'alice'");
+
+        MigrateResult result = flyway("v10rows", false, null).migrate();
+
+        assertTrue(result.success);
+        assertEquals(1, result.migrationsExecuted, "only V11 must run");
+        assertEquals("1", scalar("v10rows", "SELECT COUNT(*) FROM mfa_challenges WHERE install_id IS NULL"), "an old challenge is unbound");
+        assertEquals("1", scalar("v10rows", "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='v10rows' "
+                + "AND table_name='mfa_challenges' AND column_name='install_id' AND character_maximum_length=64"));
     }
 
     @Test

@@ -24,6 +24,7 @@ public class ServerSecrets {
     private final byte[] recoveryCodeKey;
     private final byte[] emailCodeKey;
     private final byte[] userHandleKey;
+    private final byte[] dpopNonceKey;
 
     public ServerSecrets(VaultProperties properties) {
         String configured = properties.security().serverSecret();
@@ -46,6 +47,7 @@ public class ServerSecrets {
         this.recoveryCodeKey = hmac(master, "etvg-subkey-v1:recovery-code-hash");
         this.emailCodeKey = hmac(master, "etvg-subkey-v1:email-code-hash");
         this.userHandleKey = hmac(master, "etvg-subkey-v1:webauthn-user-handle");
+        this.dpopNonceKey = hmac(master, "etvg-subkey-v1:dpop-nonce");
         Arrays.fill(master, (byte) 0);
     }
 
@@ -77,6 +79,20 @@ public class ServerSecrets {
      */
     public byte[] userHandle(String userId) {
         return hmac(userHandleKey, userId);
+    }
+
+    /**
+     * Keyed MAC (HMAC-SHA-256) over {@code data} with the subkey of the DPoP server nonce, so a nonce cannot be made without the
+     * server secret and the subkey cannot be used for anything else.
+     */
+    public byte[] dpopNonceMac(byte[] data) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(dpopNonceKey, "HmacSHA256"));
+            return mac.doFinal(data);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 unavailable", e);
+        }
     }
 
     /**

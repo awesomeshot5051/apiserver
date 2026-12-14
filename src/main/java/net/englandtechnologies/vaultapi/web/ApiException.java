@@ -117,6 +117,20 @@ public final class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.NOT_FOUND, "not_found", 0);
     }
 
+    /**
+     * The session is not bound to an install key and this server (or this action) requires one.
+     */
+    public static ApiException bindingRequired() {
+        return new ApiException(HttpStatus.FORBIDDEN, "binding_required", 0);
+    }
+
+    /**
+     * A DPoP proof that is not acceptable for this request: wrong key for the session, used before, or no room to remember it.
+     */
+    public static ApiException invalidDpopProof() {
+        return new ApiException(HttpStatus.UNAUTHORIZED, "invalid_dpop_proof", 0);
+    }
+
     public static ApiException unavailable() {
         return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "service_unavailable", 0);
     }

@@ -3,6 +3,7 @@ package net.englandtechnologies.vaultapi.auth;
 import net.englandtechnologies.vaultapi.accounts.AccountRepository;
 import net.englandtechnologies.vaultapi.auth.LoginTranscript.Purpose;
 import net.englandtechnologies.vaultapi.mfa.Totp;
+import net.englandtechnologies.vaultapi.sessionBinding.TestDpop;
 import net.englandtechnologies.vaultapi.support.Api;
 import net.englandtechnologies.vaultapi.support.IntegrationTest;
 import net.englandtechnologies.vaultapi.support.TestDatabase;
@@ -317,18 +318,31 @@ class LoginV2IT extends IntegrationTest {
 
     @Test
     void theInstallKeyThumbprintIsPartOfWhatIsSigned() {
-        // Signed for key A, sent as key B.
-        JsonNode begin = begin("alice");
-        assertRefused(loginWith("alice", begin, alice.key().sign(transcript(begin, alice.publicKey(), thumb('A')).encode()), thumb('B')));
-        // Signed without a key, sent with one (an intermediary adding a binding).
+        // The install key is the key of the DPoP proof on the request (docs/LOGIN_V2_PLAN.md 6.2), not a claim in the body.
+        TestDpop a = new TestDpop();
+        TestDpop b = new TestDpop();
+        // Signed for key A, sent with a proof made by key B (an intermediary swapping the binding).
+        JsonNode first = begin("alice");
+        assertRefused(loginWithProof(first, alice.key().sign(transcript(first, alice.publicKey(), a.thumbprint()).encode()), b));
+        // Signed without a key, sent with a proof (an intermediary adding a binding).
         JsonNode second = begin("alice");
-        assertRefused(loginWith("alice", second, alice.key().sign(transcript(second, alice.publicKey(), "").encode()), thumb('A')));
-        // Signed with a key, sent without (an intermediary stripping the binding).
+        assertRefused(loginWithProof(second, alice.key().sign(transcript(second, alice.publicKey(), "").encode()), a));
+        // Signed with a key, sent without a proof (an intermediary stripping the binding).
         JsonNode third = begin("alice");
-        assertRefused(loginWith("alice", third, alice.key().sign(transcript(third, alice.publicKey(), thumb('A')).encode()), ""));
-        // And the matching pair works.
+        assertRefused(loginWith("alice", third, alice.key().sign(transcript(third, alice.publicKey(), a.thumbprint()).encode()), ""));
+        // And the matching pair works, and the session is bound to that key.
         JsonNode fourth = begin("alice");
-        assertEquals(200, api.status(loginWith("alice", fourth, alice.key().sign(transcript(fourth, alice.publicKey(), thumb('A')).encode()), thumb('A'))));
+        MvcResult ok = loginWithProof(fourth, alice.key().sign(transcript(fourth, alice.publicKey(), a.thumbprint()).encode()), a);
+        assertEquals(200, api.status(ok), api.text(ok));
+        assertEquals(a.thumbprint(), count("SELECT install_id FROM sessions ORDER BY created_at DESC LIMIT 1"));
+        assertEquals("3", count("SELECT COUNT(*) FROM login_attempts WHERE outcome = 'BAD_CREDENTIALS'"), "each wrong binding is a wrong signature");
+    }
+
+    /** A login whose request carries a DPoP proof made by {@code install}. */
+    private MvcResult loginWithProof(JsonNode begin, byte[] signature, TestDpop install) {
+        String body = "{\"username\":\"alice\",\"challenge\":\"" + begin.path("challenge").asString() + "\",\"signature\":\""
+                + b64(signature) + "\"}";
+        return install.send(api, "POST", "/v2/auth/login", null, body);
     }
 
     @Test

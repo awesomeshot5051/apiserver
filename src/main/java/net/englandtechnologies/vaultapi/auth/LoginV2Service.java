@@ -6,6 +6,7 @@ import net.englandtechnologies.vaultapi.auth.LoginV2Dtos.BeginRequest;
 import net.englandtechnologies.vaultapi.auth.LoginV2Dtos.BeginResponse;
 import net.englandtechnologies.vaultapi.auth.LoginV2Dtos.LoginRequest;
 import net.englandtechnologies.vaultapi.config.LoginV2Settings;
+import net.englandtechnologies.vaultapi.sessionBinding.RequestBinding;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
 import org.slf4j.Logger;
@@ -62,13 +63,14 @@ public class LoginV2Service {
     private final SystemSettingsRepository systemSettings;
     private final RateLimiters limiters;
     private final Clock clock;
+    private final RequestBinding requestBinding;
     /** A valid public key nobody holds the private half of, checked against when the account is not eligible. */
     private final byte[] dummyPublicKey;
 
     public LoginV2Service(LoginV2Settings settings, UserRepository users, LoginAttemptRepository attempts,
                           ServerSecrets secrets, KdfProfileCache kdfProfiles, LoginChallengeService challenges,
                           AuthService auth, SystemSettingsRepository systemSettings, RateLimiters limiters, Clock clock,
-                          SecureRandom random) {
+                          SecureRandom random, RequestBinding requestBinding) {
         this.settings = settings;
         this.users = users;
         this.attempts = attempts;
@@ -79,12 +81,13 @@ public class LoginV2Service {
         this.systemSettings = systemSettings;
         this.limiters = limiters;
         this.clock = clock;
+        this.requestBinding = requestBinding;
         byte[] seed = new byte[32];
         random.nextBytes(seed);
         this.dummyPublicKey = new Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().getEncoded();
         if (!settings.active()) {
-            log.warn("The v2 login is off: vault.security.server-id is not set (or vault.security.login-v2.enabled is false). "
-                    + "The /v2 endpoints answer 404 until it is configured.");
+            log.warn("The v2 login is off: vault.security.server-id or vault.security.public-origin is not set (or "
+                    + "vault.security.login-v2.enabled is false). The /v2 endpoints answer 404 until they are configured.");
         }
     }
 
@@ -154,10 +157,10 @@ public class LoginV2Service {
         String username = normalized.orElseThrow(ApiException::badRequest);
         byte[] challenge = decodeFixed(request.challenge(), LoginTranscript.CHALLENGE_BYTES).orElseThrow(ApiException::badRequest);
         byte[] signature = decodeFixed(request.signature(), SIGNATURE_BYTES).orElseThrow(ApiException::badRequest);
-        String thumbprint = request.installThumbprint() == null ? "" : request.installThumbprint();
-        if (!thumbprint.isEmpty() && !isThumbprint(thumbprint)) {
-            throw ApiException.badRequest();
-        }
+        // The install key is the key of the DPoP proof on this request (already checked by the filter), never a claim in the
+        // body: a signature over its thumbprint is what ties the session to it, and one that stripped or swapped the proof
+        // makes the signature fail.
+        String thumbprint = requestBinding.proof().map(RequestBinding.VerifiedProof::thumbprint).orElse("");
         byte[] usernameHash = secrets.usernameHash(username);
 
         // 3. Use the challenge up before anything else is decided, so a failed attempt burns it and a second try with the
@@ -256,20 +259,6 @@ public class LoginV2Service {
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
-    }
-
-    private static boolean isThumbprint(String value) {
-        if (value.length() != LoginTranscript.THUMBPRINT_CHARS) {
-            return false;
-        }
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
-            if (!ok) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static String encode(byte[] bytes) {
