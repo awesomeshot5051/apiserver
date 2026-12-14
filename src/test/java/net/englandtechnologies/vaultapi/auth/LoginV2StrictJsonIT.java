@@ -97,13 +97,13 @@ class LoginV2StrictJsonIT extends IntegrationTest {
     }
 
     @Test
-    void theV1EndpointsReadTheirBodiesExactlyAsBefore() {
-        // v1 is not touched. An unknown field is still ignored there. A repeated key is already refused by the shared reader, but as
-        // an unhandled 500 server_error rather than a 400: that is existing v1 behaviour, left as it is and reported separately.
+    void theV1EndpointsStillIgnoreUnknownFieldsAndAnswerARepeatedKeyAsABadRequest() {
+        // v1 keeps ignoring an unknown field. A repeated key used to be an unhandled 500 server_error there (see JsonConfig and
+        // V1RepeatedKeyIT, which fixed it at the parser); it is a 400 like on v2.
         MvcResult unknownField = api.post("/v1/auth/prelogin", null, "{\"username\":\"bob\",\"extra\":true}");
         assertEquals(200, api.status(unknownField), api.text(unknownField));
         MvcResult duplicate = api.post("/v1/auth/prelogin", null, "{\"username\":\"nobody\",\"username\":\"bob\"}");
         assertTrue(api.status(duplicate) >= 400, "a repeated key must never be answered as if it were a normal request");
-        assertEquals(500, api.status(duplicate), "characterization of the existing v1 behaviour, not a requirement");
+        assertEquals(400, api.status(duplicate), "a repeated key is a malformed request, not a server fault");
     }
 }
