@@ -121,6 +121,8 @@ public record VaultProperties(
      * @param attemptRetention         how long login_attempts rows are kept
      * @param registerPerIpPerHour     self-registrations allowed per client address per hour
      * @param registerGlobalPerHour    self-registrations allowed in total per hour
+     * @param proofFailuresPerIpPerMinute refused DPoP proofs one address may cause per minute before its proofs are no longer
+     *                                 examined (each costs an Ed25519 verification before any other limit can look at it)
      */
     public record Limits(
             @DefaultValue("20") int loginPerIpPerMinute,
@@ -133,7 +135,8 @@ public record VaultProperties(
             @DefaultValue({"5", "15", "30", "60"}) List<Integer> lockoutMinutes,
             @DefaultValue("30d") Duration attemptRetention,
             @DefaultValue("5") int registerPerIpPerHour,
-            @DefaultValue("30") int registerGlobalPerHour
+            @DefaultValue("30") int registerGlobalPerHour,
+            @DefaultValue("30") int proofFailuresPerIpPerMinute
     ) {
     }
 

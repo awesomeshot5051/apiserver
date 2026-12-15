@@ -4,7 +4,9 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import net.englandtechnologies.vaultapi.auth.RateLimiters;
 import net.englandtechnologies.vaultapi.config.LoginV2Settings;
+import net.englandtechnologies.vaultapi.web.ClientIpResolver;
 import net.englandtechnologies.vaultapi.sessionBinding.DpopProofParser.DpopException;
 import net.englandtechnologies.vaultapi.sessionBinding.DpopProofParser.Proof;
 import org.springframework.core.Ordered;
@@ -39,7 +41,9 @@ import java.util.regex.Pattern;
  * <li>a body (at most 16 KiB, read here): exactly one {@code Content-Digest: sha-256=:...:} equal to the body's SHA-256, and a
  * {@code cdg} claim equal to the same digest. No body: neither.</li>
  * </ol>
- * <p>Every failure is {@code 401 invalid_dpop_proof} (or {@code use_dpop_nonce}) with no detail. Whether the key belongs to the
+ * <p>Every failure is {@code 401 invalid_dpop_proof} (or {@code use_dpop_nonce}) with no detail. Each refused proof counts against the
+ * client address ({@code vault.limits.proof-failures-per-ip-per-minute}, 30 by default); an address over its allowance gets
+ * {@code 429 rate_limited} for any request that carries a proof, without the proof being examined. Whether the key belongs to the
  * session, and whether the proof was used before, is decided later, once the session is known. Nothing here logs a proof, a
  * token, a nonce or a digest.</p>
  */
@@ -58,11 +62,15 @@ public class DpopFilter extends OncePerRequestFilter {
     private final LoginV2Settings settings;
     private final NonceService nonces;
     private final Clock clock;
+    private final RateLimiters limiters;
+    private final ClientIpResolver clientIp;
 
-    public DpopFilter(LoginV2Settings settings, NonceService nonces, Clock clock) {
+    public DpopFilter(LoginV2Settings settings, NonceService nonces, Clock clock, RateLimiters limiters, ClientIpResolver clientIp) {
         this.settings = settings;
         this.nonces = nonces;
         this.clock = clock;
+        this.limiters = limiters;
+        this.clientIp = clientIp;
     }
 
     @Override
@@ -81,8 +89,16 @@ public class DpopFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
+        // An address that keeps sending proofs that fail has them skipped for the rest of the minute: refusing costs a map lookup,
+        // checking costs an Ed25519 verification. Requests with no proof at all are not affected.
+        String limiterKey = RateLimiters.limiterKey(clientIp.of(request));
+        if (limiters.proofFailuresPerIp.isBlocked(limiterKey)) {
+            response.setHeader("Retry-After", Long.toString(limiters.proofFailuresPerIp.retryAfterSeconds(limiterKey)));
+            reject(response, 429, "rate_limited");
+            return;
+        }
         if (proofs.size() != 1) {
-            reject(response, 401, "invalid_dpop_proof");
+            refuseProof(response, limiterKey);
             return;
         }
 
@@ -90,16 +106,16 @@ public class DpopFilter extends OncePerRequestFilter {
         try {
             proof = DpopProofParser.parse(proofs.getFirst());
         } catch (DpopException e) {
-            reject(response, 401, "invalid_dpop_proof");
+            refuseProof(response, limiterKey);
             return;
         }
         if (!proof.htm().equals(request.getMethod()) || !proof.htu().equals(settings.publicOrigin() + request.getRequestURI())) {
-            reject(response, 401, "invalid_dpop_proof");
+            refuseProof(response, limiterKey);
             return;
         }
         long now = clock.instant().getEpochSecond();
         if (Math.abs(now - proof.iat()) > IAT_WINDOW_SECONDS) {
-            reject(response, 401, "invalid_dpop_proof");
+            refuseProof(response, limiterKey);
             return;
         }
         if (proof.nonce() == null || !nonces.isValid(proof.nonce())) {
@@ -107,7 +123,7 @@ public class DpopFilter extends OncePerRequestFilter {
             return;
         }
         if (!tokenMatches(authorization, dpopScheme, proof)) {
-            reject(response, 401, "invalid_dpop_proof");
+            refuseProof(response, limiterKey);
             return;
         }
 
@@ -117,7 +133,7 @@ public class DpopFilter extends OncePerRequestFilter {
             return;
         }
         if (!bodyMatches(request, body, proof)) {
-            reject(response, 401, "invalid_dpop_proof");
+            refuseProof(response, limiterKey);
             return;
         }
 
@@ -176,6 +192,12 @@ public class DpopFilter extends OncePerRequestFilter {
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
+    }
+
+    /** A proof that is wrong in any way: counted against the address, and refused. A stale nonce is not a failure and is not counted. */
+    private void refuseProof(HttpServletResponse response, String limiterKey) throws IOException {
+        limiters.proofFailuresPerIp.record(limiterKey);
+        reject(response, 401, "invalid_dpop_proof");
     }
 
     private static void reject(HttpServletResponse response, int status, String code) throws IOException {

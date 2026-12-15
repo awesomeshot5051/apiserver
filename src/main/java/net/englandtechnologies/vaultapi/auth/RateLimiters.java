@@ -33,6 +33,11 @@ public class RateLimiters {
     public final SlidingWindowLimiter registerGlobal;
     /** Account creation. Each call costs one Argon2 hash, so it is limited. */
     public final SlidingWindowLimiter createUserPerIp;
+    /**
+     * Refused DPoP proofs, per address. A proof is verified (an Ed25519 verification, a few hundred microseconds) before any other
+     * limit can look at the request, so an address that keeps sending proofs that fail has them skipped for the rest of the window.
+     */
+    public final SlidingWindowLimiter proofFailuresPerIp;
 
     public RateLimiters(VaultProperties properties) {
         VaultProperties.Limits l = properties.limits();
@@ -46,6 +51,7 @@ public class RateLimiters {
         this.createUserPerIp = new SlidingWindowLimiter(30, MINUTE);
         this.registerPerIp = new SlidingWindowLimiter(l.registerPerIpPerHour(), 60 * MINUTE);
         this.registerGlobal = new SlidingWindowLimiter(l.registerGlobalPerHour(), 60 * MINUTE);
+        this.proofFailuresPerIp = new SlidingWindowLimiter(l.proofFailuresPerIpPerMinute(), MINUTE);
     }
 
     public void cleanup() {
@@ -59,6 +65,7 @@ public class RateLimiters {
         createUserPerIp.cleanup();
         registerPerIp.cleanup();
         registerGlobal.cleanup();
+        proofFailuresPerIp.cleanup();
     }
 
     /**

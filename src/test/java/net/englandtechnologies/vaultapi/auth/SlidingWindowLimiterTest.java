@@ -62,4 +62,25 @@ class SlidingWindowLimiterTest {
         assertEquals("203.0.113.9", RateLimiters.limiterKey("203.0.113.9"));
         assertEquals("unknown", RateLimiters.limiterKey(null));
     }
+
+    @Test
+    void failuresAreCountedAfterTheFactAndBlockOnceTheAllowanceIsUsed() {
+        long[] now = {1_000_000};
+        SlidingWindowLimiter limiter = new SlidingWindowLimiter(3, 60_000, () -> now[0]);
+        assertFalse(limiter.isBlocked("a"), "an unknown key is not blocked, and asking creates nothing");
+        limiter.record("a");
+        limiter.record("a");
+        assertFalse(limiter.isBlocked("a"));
+        limiter.record("a");
+        assertTrue(limiter.isBlocked("a"));
+        assertFalse(limiter.isBlocked("b"));
+        for (int i = 0; i < 100; i++) {
+            limiter.record("a"); // a flood cannot grow the window past the allowance
+        }
+        now[0] += 59_000;
+        assertTrue(limiter.isBlocked("a"));
+        assertEquals(1, limiter.retryAfterSeconds("a"));
+        now[0] += 1_001;
+        assertFalse(limiter.isBlocked("a"), "the failures leave the window");
+    }
 }
