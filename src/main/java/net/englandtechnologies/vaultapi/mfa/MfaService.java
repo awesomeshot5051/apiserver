@@ -144,7 +144,7 @@ public class MfaService {
         if (!passkeys.available() || mfa.passkeyCount(pending.user().id()) == 0) {
             throw ApiException.badRequest();
         }
-        return passkeys.beginLogin(pending.user(), pending.tokenHash(), now);
+        return passkeys.beginLogin(pending.user(), pending.tokenHash(), ClientAddress.forStorage(remoteAddress), now);
     }
 
     /**
@@ -390,7 +390,7 @@ public class MfaService {
         if (!passkeys.available() || !settings.passkeyLoginAllowed()) {
             throw ApiException.unavailable();
         }
-        return passkeys.beginPasswordless(now());
+        return passkeys.beginPasswordless(ClientAddress.forStorage(remoteAddress), now());
     }
 
     /**

@@ -25,6 +25,7 @@ public class ServerSecrets {
     private final byte[] emailCodeKey;
     private final byte[] userHandleKey;
     private final byte[] dpopNonceKey;
+    private final byte[] passkeyCodeKey;
 
     public ServerSecrets(VaultProperties properties) {
         String configured = properties.security().serverSecret();
@@ -48,6 +49,7 @@ public class ServerSecrets {
         this.emailCodeKey = hmac(master, "etvg-subkey-v1:email-code-hash");
         this.userHandleKey = hmac(master, "etvg-subkey-v1:webauthn-user-handle");
         this.dpopNonceKey = hmac(master, "etvg-subkey-v1:dpop-nonce");
+        this.passkeyCodeKey = hmac(master, "etvg-subkey-v1:passkey-user-code");
         Arrays.fill(master, (byte) 0);
     }
 
@@ -90,6 +92,21 @@ public class ServerSecrets {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(dpopNonceKey, "HmacSHA256"));
             return mac.doFinal(data);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 unavailable", e);
+        }
+    }
+
+    /**
+     * Keyed hash of the short code a person types to approve a passkey sign-in. The code is only about 40 bits, so a plain hash in the
+     * database could be searched; with this key it cannot be tested without the server secret. A subkey of its own, derived the same way
+     * as the others, so nothing else can be computed with it.
+     */
+    public byte[] passkeyCodeHash(String normalizedCode) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(passkeyCodeKey, "HmacSHA256"));
+            return mac.doFinal(normalizedCode.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("HmacSHA256 unavailable", e);
         }

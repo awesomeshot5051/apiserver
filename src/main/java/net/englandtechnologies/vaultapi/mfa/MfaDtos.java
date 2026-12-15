@@ -80,8 +80,10 @@ public final class MfaDtos {
 
     /**
      * @param pollToken secret of the app that started the sign-in; the browser never sees it
+     * @param userCode  eight characters the app shows and the approver must type in the browser; only a keyed hash is stored
      */
-    public record PasswordlessStartResponse(boolean ok, String ceremonyId, String url, String pollToken, int expiresInSeconds) {
+    public record PasswordlessStartResponse(boolean ok, String ceremonyId, String url, String pollToken, int expiresInSeconds,
+                                            String userCode) {
     }
 
     public record PasswordlessPollRequest(String ceremonyId, String pollToken) {

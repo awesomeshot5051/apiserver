@@ -38,6 +38,8 @@ public class RateLimiters {
      * limit can look at the request, so an address that keeps sending proofs that fail has them skipped for the rest of the window.
      */
     public final SlidingWindowLimiter proofFailuresPerIp;
+    /** Wrong approval codes for a passkey sign-in, per address. */
+    public final SlidingWindowLimiter passkeyCodeFailuresPerIp;
 
     public RateLimiters(VaultProperties properties) {
         VaultProperties.Limits l = properties.limits();
@@ -52,6 +54,7 @@ public class RateLimiters {
         this.registerPerIp = new SlidingWindowLimiter(l.registerPerIpPerHour(), 60 * MINUTE);
         this.registerGlobal = new SlidingWindowLimiter(l.registerGlobalPerHour(), 60 * MINUTE);
         this.proofFailuresPerIp = new SlidingWindowLimiter(l.proofFailuresPerIpPerMinute(), MINUTE);
+        this.passkeyCodeFailuresPerIp = new SlidingWindowLimiter(l.passkeyCodeFailuresPerIpPerMinute(), MINUTE);
     }
 
     public void cleanup() {
@@ -66,6 +69,7 @@ public class RateLimiters {
         registerPerIp.cleanup();
         registerGlobal.cleanup();
         proofFailuresPerIp.cleanup();
+        passkeyCodeFailuresPerIp.cleanup();
     }
 
     /**

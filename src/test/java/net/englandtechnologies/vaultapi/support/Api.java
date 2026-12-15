@@ -170,6 +170,11 @@ public final class Api {
 
     // ------------------------------------------------------------------ helpers
 
+    /** Parses JSON text (for a test that reads a value from the database). */
+    public JsonNode json(String text) {
+        return json.readTree(text);
+    }
+
     public JsonNode body(MvcResult result) {
         try {
             String text = result.getResponse().getContentAsString();

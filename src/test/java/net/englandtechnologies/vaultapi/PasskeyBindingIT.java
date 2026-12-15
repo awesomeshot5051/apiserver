@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * How sign-in with a passkey behaves once sessions are bound to an install key (docs/LOGIN_V2_PLAN.md section 6.4 and the notes in
  * docs/API.md): the second step after a password, and a sign-in with a passkey alone. The passkey ceremony runs in the person's
  * browser; the app only polls. These tests pin down exactly whose key the session ends up bound to in each case, including the
- * case that binding does not prevent (a person approving a sign-in somebody else started).
+ * case that binding does not prevent (a person approving a sign-in somebody else started, and typing the code the attacker's app shows).
  */
 @Testcontainers(disabledWithoutDocker = true)
 @TestPropertySource(properties = {"vault.webauthn.rp-id=localhost", "vault.webauthn.origin=https://localhost"})
@@ -143,7 +143,7 @@ class PasskeyBindingIT extends IntegrationTest {
                 "UPDATE users SET passkey_login = 1 WHERE username = 'bob'");
     }
 
-    private record Passwordless(String id, String pollToken, String challenge) {
+    private record Passwordless(String id, String pollToken, String userCode) {
         String pollBody() {
             return "{\"ceremonyId\":\"" + id + "\",\"pollToken\":\"" + pollToken + "\"}";
         }
@@ -153,9 +153,16 @@ class PasskeyBindingIT extends IntegrationTest {
         MvcResult start = starter == null ? api.post("/v1/auth/passkey/start", null, null)
                 : starter.send(api, "POST", "/v1/auth/passkey/start", null, null);
         assertEquals(200, api.status(start), api.text(start));
-        String id = api.body(start).path("ceremonyId").asString();
-        String challenge = api.body(api.get("/v1/web/passkey/" + id + "/options", null)).path("options").path("publicKey").path("challenge").asString();
-        return new Passwordless(id, api.body(start).path("pollToken").asString(), challenge);
+        return new Passwordless(api.body(start).path("ceremonyId").asString(), api.body(start).path("pollToken").asString(),
+                api.body(start).path("userCode").asString());
+    }
+
+    /** The approver's side in the browser: the code, the passkey, and the confirmation of the account. */
+    private void approve(Passwordless p) {
+        assertEquals(200, api.status(api.post("/v1/web/passkey/" + p.id() + "/code", null, "{\"code\":\"" + p.userCode() + "\"}")));
+        String challenge = api.body(api.get("/v1/web/passkey/" + p.id() + "/options", null)).path("options").path("publicKey").path("challenge").asString();
+        assertEquals(200, api.status(api.post("/v1/web/passkey/" + p.id() + "/finish", null, passkey.assertion(challenge))));
+        assertEquals(200, api.status(api.post("/v1/web/passkey/" + p.id() + "/confirm", null, null)));
     }
 
     @Test
@@ -163,7 +170,7 @@ class PasskeyBindingIT extends IntegrationTest {
         allowPasswordless();
         TestDpop key = new TestDpop();
         Passwordless p = startPasswordless(key);
-        assertEquals(200, api.status(api.post("/v1/web/passkey/" + p.id() + "/finish", null, passkey.assertion(p.challenge()))));
+        approve(p);
 
         MvcResult done = key.send(api, "POST", "/v1/auth/passkey/poll", null, p.pollBody());
 
@@ -186,8 +193,8 @@ class PasskeyBindingIT extends IntegrationTest {
         allowPasswordless();
         TestDpop attacker = new TestDpop();
         Passwordless started = startPasswordless(attacker);
-        // The person (bob) is tricked into completing the ceremony in their own browser with their own passkey.
-        assertEquals(200, api.status(api.post("/v1/web/passkey/" + started.id() + "/finish", null, passkey.assertion(started.challenge()))));
+        // The person (bob) is tricked into typing the attacker's code and completing the ceremony in their own browser.
+        approve(started);
 
         MvcResult stolen = attacker.send(api, "POST", "/v1/auth/passkey/poll", null, started.pollBody());
 
@@ -203,7 +210,7 @@ class PasskeyBindingIT extends IntegrationTest {
         allowPasswordless();
         TestDpop starter = new TestDpop();
         Passwordless p = startPasswordless(starter);
-        assertEquals(200, api.status(api.post("/v1/web/passkey/" + p.id() + "/finish", null, passkey.assertion(p.challenge()))));
+        approve(p);
         TestDpop poller = new TestDpop().nonce(starter.nonce());
 
         MvcResult done = poller.send(api, "POST", "/v1/auth/passkey/poll", null, p.pollBody());
@@ -217,7 +224,7 @@ class PasskeyBindingIT extends IntegrationTest {
     void aPasswordlessSignInWithoutAProofIsAnUnboundSessionByDefault() {
         allowPasswordless();
         Passwordless p = startPasswordless(null);
-        assertEquals(200, api.status(api.post("/v1/web/passkey/" + p.id() + "/finish", null, passkey.assertion(p.challenge()))));
+        approve(p);
         MvcResult done = api.post("/v1/auth/passkey/poll", null, p.pollBody());
         assertEquals(200, api.status(done), api.text(done));
         String token = api.body(done).path("token").asString();

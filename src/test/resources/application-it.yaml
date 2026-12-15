@@ -27,3 +27,4 @@ vault:
     register-per-ip-per-hour: 100000
     register-global-per-hour: 100000
     proof-failures-per-ip-per-minute: 100000
+    passkey-code-failures-per-ip-per-minute: 100000
