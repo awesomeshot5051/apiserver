@@ -107,6 +107,16 @@ public final class AdminDtos {
     public record AccessUpdateRequest(List<String> granted) {
     }
 
+    /** A permission set named in the body, so the name is never part of the address (a space or a non-ASCII letter would need encoding there). */
+    public record TemplateNameRequest(String name) {
+    }
+
+    public record TemplateAccessUpdateRequest(String name, List<String> granted) {
+    }
+
+    public record PermissionNameRequest(String action) {
+    }
+
     public record PasswordPolicy(int minLength, int maxLength, boolean requireUppercase, boolean requireNumber,
                                  boolean requireSpecial, int minEntropyBits, int expirationDays) {
     }
