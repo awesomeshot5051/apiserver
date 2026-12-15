@@ -14,3 +14,8 @@ ALTER TABLE `webauthn_ceremonies`
   ADD COLUMN `code_verified` tinyint(1) NOT NULL DEFAULT 0 AFTER `code_attempts`,
   ADD COLUMN `request_ip` varchar(64) DEFAULT NULL AFTER `code_verified`,
   MODIFY `status` enum('PENDING','CONFIRM','DONE','FAILED') NOT NULL DEFAULT 'PENDING';
+
+-- A new account can be created with the v2 login from the start: the key proves it is held with a signature over a challenge that was
+-- handed out for this purpose (REGISTER). It is used for a name that has no account yet, so such a row has no user_id.
+ALTER TABLE `auth_exchanges`
+  MODIFY `purpose` enum('LOGIN','REAUTH','UPGRADE','REGISTER') NOT NULL;

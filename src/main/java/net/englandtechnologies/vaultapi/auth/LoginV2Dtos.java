@@ -70,4 +70,44 @@ public final class LoginV2Dtos {
      */
     public record UpgradeResponse(boolean ok, String scheme) {
     }
+
+    /**
+     * @param username what the person wants to be called (the server normalizes it); the challenge is made for that name
+     */
+    public record RegisterBeginRequest(String username) {
+    }
+
+    /**
+     * @param serverId this server's name, inside the signed text
+     * @param username the canonical username, inside the signed text
+     * @param challenge 32 random bytes, good once, for this name and for registering
+     */
+    public record RegisterBeginResponse(boolean ok, String scheme, int version, String serverId, String username, String challenge,
+                                        int expiresInSeconds) {
+    }
+
+    /**
+     * Creates an account that signs in with the v2 login from the start. The client chose the salt and the cost (the cost must be
+     * the server's current defaults, as at the old registration), derived the key, and signed the {@code etvg-register-v2}
+     * transcript with it, which proves the key is held. No auth key exists anywhere.
+     *
+     * @param publicKey base64url, 32 bytes
+     * @param challenge base64url, 32 bytes, from {@code POST /v2/auth/register/begin} for the same username
+     * @param signature base64url, 64 bytes, over the transcript of server id, username, challenge, public key, install key
+     *                  thumbprint (the proof on this request, or empty), salt and cost
+     */
+    public record RegisterRequest(String username, String displayName, String email, String salt, int iterations, int memoryKiB,
+                                  int parallelism, int version, String publicKey, String challenge, String signature) {
+    }
+
+    /**
+     * An administrator creating an account on the v2 login. The same proof as {@link RegisterRequest}, plus the role and status.
+     *
+     * @param role   {@code USER} or {@code ADMIN}
+     * @param status {@code ACTIVE} or {@code DISABLED}; omitted means ACTIVE
+     */
+    public record CreateUserRequest(String role, String status, String username, String displayName, String email, String salt,
+                                    int iterations, int memoryKiB, int parallelism, int version, String publicKey, String challenge,
+                                    String signature) {
+    }
 }

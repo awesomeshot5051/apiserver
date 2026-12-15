@@ -243,6 +243,18 @@ public class UserRepository {
      */
     public void createUser(String id, String canonicalUsername, String displayName, byte[] kdfSalt, KdfParams kdf,
                            String authHash, String templateName, LocalDateTime now) {
+        createUser(id, canonicalUsername, displayName, kdfSalt, kdf, authHash, null, templateName, now);
+    }
+
+    /**
+     * Like the one above, and with a public key instead of an auth hash the account is a V2 account from the start (exactly one of the
+     * two is given).
+     */
+    public void createUser(String id, String canonicalUsername, String displayName, byte[] kdfSalt, KdfParams kdf,
+                           String authHash, byte[] sigPublicKey, String templateName, LocalDateTime now) {
+        if ((authHash == null) == (sigPublicKey == null)) {
+            throw new IllegalArgumentException("Give either an auth hash or a public key.");
+        }
         tx.executeWithoutResult(status -> {
             Integer templateId = jdbc.sql("SELECT id FROM attribute_templates WHERE name = ?")
                     .param(templateName)
@@ -251,9 +263,9 @@ public class UserRepository {
                     .orElseThrow(() -> new IllegalArgumentException("Unknown template: " + templateName));
 
             jdbc.sql("INSERT INTO users (id, username, display_name, kdf_salt, kdf_version, kdf_iterations, "
-                            + "kdf_memory_kib, kdf_parallelism, auth_hash, status, must_change_password, "
-                            + "failed_attempts, lockout_count, password_changed_at, created_at, updated_at) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, 0, 0, ?, ?, ?)")
+                            + "kdf_memory_kib, kdf_parallelism, auth_hash, auth_scheme, sig_public_key, v2_upgraded_at, status, "
+                            + "must_change_password, failed_attempts, lockout_count, password_changed_at, created_at, updated_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, 0, 0, ?, ?, ?)")
                     .param(id)
                     .param(canonicalUsername)
                     .param(displayName)
@@ -262,7 +274,10 @@ public class UserRepository {
                     .param(kdf.iterations())
                     .param(kdf.memoryKib())
                     .param(kdf.parallelism())
-                    .param(authHash)
+                    .param(authHash == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARCHAR, null) : authHash)
+                    .param(sigPublicKey == null ? "V1" : "V2")
+                    .param(sigPublicKey == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARBINARY, null) : sigPublicKey)
+                    .param(sigPublicKey == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.TIMESTAMP, null) : now)
                     .param(now)
                     .param(now)
                     .param(now)

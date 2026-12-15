@@ -202,6 +202,8 @@ class MigrationIT {
                 "an in-flight ceremony has no code and can no longer be approved");
         assertEquals("1", scalar("v11rows", "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='v11rows' AND table_name='webauthn_ceremonies' "
                 + "AND column_name='status' AND column_type LIKE '%CONFIRM%'"));
+        assertEquals("1", scalar("v11rows", "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='v11rows' AND table_name='auth_exchanges' "
+                + "AND column_name='purpose' AND column_type LIKE '%REGISTER%'"), "a registration challenge can be stored");
     }
 
     @Test

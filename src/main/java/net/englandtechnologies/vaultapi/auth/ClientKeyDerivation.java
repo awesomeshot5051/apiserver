@@ -30,6 +30,8 @@ import java.util.Base64;
 public final class ClientKeyDerivation {
 
     public static final String AUTH_INFO = "etvg-auth-v1";
+    /** The label of the v2 login key (docs/CRYPTO.md): HKDF over the same master as {@code authKey}. */
+    public static final String SIGN_INFO = "etvg-sign-v2";
     public static final int KEY_BYTES = 32;
 
     private ClientKeyDerivation() {
@@ -39,6 +41,26 @@ public final class ClientKeyDerivation {
      * @return the 32-byte auth key. The caller should wipe it after use.
      */
     public static byte[] deriveAuthKey(char[] password, byte[] salt, KdfParams params) {
+        return derive(password, salt, params, AUTH_INFO);
+    }
+
+    /**
+     * The public key of the v2 login: HKDF-SHA256 over the same Argon2id master, info {@code etvg-sign-v2}, is the seed of an
+     * Ed25519 key, and this is its public half. A command that creates an account on the server host uses it so the account
+     * is a v2 account from the start; it never stores or keeps the seed.
+     *
+     * @return the 32-byte public key
+     */
+    public static byte[] deriveSignPublicKey(char[] password, byte[] salt, KdfParams params) {
+        byte[] seed = derive(password, salt, params, SIGN_INFO);
+        try {
+            return new org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().getEncoded();
+        } finally {
+            Arrays.fill(seed, (byte) 0);
+        }
+    }
+
+    private static byte[] derive(char[] password, byte[] salt, KdfParams params, String info) {
         String normalized = Normalizer.normalize(CharBuffer.wrap(password), Normalizer.Form.NFKC);
         byte[] pw = normalized.getBytes(StandardCharsets.UTF_8);
         byte[] master = new byte[KEY_BYTES];
@@ -55,10 +77,10 @@ public final class ClientKeyDerivation {
             generator.generateBytes(pw, master);
 
             HKDFBytesGenerator hkdf = new HKDFBytesGenerator(new SHA256Digest());
-            hkdf.init(new HKDFParameters(master, null, AUTH_INFO.getBytes(StandardCharsets.UTF_8)));
-            byte[] authKey = new byte[KEY_BYTES];
-            hkdf.generateBytes(authKey, 0, KEY_BYTES);
-            return authKey;
+            hkdf.init(new HKDFParameters(master, null, info.getBytes(StandardCharsets.UTF_8)));
+            byte[] out = new byte[KEY_BYTES];
+            hkdf.generateBytes(out, 0, KEY_BYTES);
+            return out;
         } finally {
             Arrays.fill(pw, (byte) 0);
             Arrays.fill(master, (byte) 0);

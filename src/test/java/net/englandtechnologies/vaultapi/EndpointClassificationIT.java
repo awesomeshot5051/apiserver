@@ -31,7 +31,7 @@ class EndpointClassificationIT extends IntegrationTest {
             "GET /v1/health", "GET /v1/kdf/defaults", "GET /v1/registration/status", "POST /v1/users", "POST /v1/register",
             "POST /v1/auth/prelogin", "POST /v1/auth/login", "POST /v1/auth/mfa/verify", "POST /v1/auth/mfa/passkey/start",
             "POST /v1/auth/mfa/passkey/poll", "POST /v1/auth/passkey/start", "POST /v1/auth/passkey/poll",
-            "POST /v2/auth/begin", "POST /v2/auth/login",
+            "POST /v2/auth/begin", "POST /v2/auth/login", "POST /v2/auth/register/begin", "POST /v2/auth/register", "POST /v2/users",
             "GET /v1/web/passkey/x", "GET /v1/web/passkey.js", "GET /v1/web/passkey/x/options", "POST /v1/web/passkey/x/finish",
             "GET /v1/web/passkey/x/details", "POST /v1/web/passkey/x/code", "POST /v1/web/passkey/x/confirm",
             // a session, but only to look at one's own things, to keep it alive or to end it

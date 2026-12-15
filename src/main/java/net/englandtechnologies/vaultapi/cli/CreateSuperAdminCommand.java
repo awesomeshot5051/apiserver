@@ -40,7 +40,8 @@ public class CreateSuperAdminCommand {
     private final Clock clock;
 
     public CreateSuperAdminCommand(AccountRepository accounts, KdfProfileCache kdfProfiles, ServerHasher hasher,
-                                   SecureRandom random, Clock clock) {
+                                   SecureRandom random, Clock clock, net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings) {
+        this.loginSettings = loginSettings;
         this.accounts = accounts;
         this.kdfProfiles = kdfProfiles;
         this.hasher = hasher;
@@ -48,7 +49,15 @@ public class CreateSuperAdminCommand {
         this.clock = clock;
     }
 
-    int run() {
+    private final net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings;
+
+    int run(org.springframework.boot.ApplicationArguments args) {
+        java.util.List<String> schemeValues = args.getOptionValues("scheme");
+        Boolean v2 = Scheme.choose(schemeValues == null || schemeValues.isEmpty() ? null : schemeValues.getFirst(), loginSettings);
+        if (v2 == null) {
+            System.err.println("--scheme must be v1 or v2.");
+            return 2;
+        }
         Console console = System.console();
         if (console == null || !console.isTerminal()) {
             System.err.println("create-superadmin must be run in an interactive terminal so the password can be typed hidden.");
@@ -88,26 +97,34 @@ public class CreateSuperAdminCommand {
             KdfParams kdf = kdfProfiles.defaults();
             byte[] salt = new byte[16];
             random.nextBytes(salt);
-            byte[] authKey = ClientKeyDerivation.deriveAuthKey(password, salt, kdf);
-            String authHash;
-            try {
-                authHash = hasher.hash(ClientKeyDerivation.encode(authKey));
-            } finally {
-                Arrays.fill(authKey, (byte) 0);
+            AccountRepository.NewAccount account;
+            String id = UUID.randomUUID().toString();
+            if (v2) {
+                // The SuperAdmin signs in with the v2 login from the start: only the public key is stored.
+                byte[] publicKey = ClientKeyDerivation.deriveSignPublicKey(password, salt, kdf);
+                account = AccountRepository.NewAccount.v2(id, username, displayName, salt, kdf, publicKey, "ACTIVE", false, null);
+            } else {
+                byte[] authKey = ClientKeyDerivation.deriveAuthKey(password, salt, kdf);
+                String authHash;
+                try {
+                    authHash = hasher.hash(ClientKeyDerivation.encode(authKey));
+                } finally {
+                    Arrays.fill(authKey, (byte) 0);
+                }
+                account = new AccountRepository.NewAccount(id, username, displayName, salt, kdf, authHash, "ACTIVE", false);
             }
 
-            String id = UUID.randomUUID().toString();
             LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MILLIS);
             try {
-                accounts.createSuperAdmin(
-                        new AccountRepository.NewAccount(id, username, displayName, salt, kdf, authHash, "ACTIVE", false), now);
+                accounts.createSuperAdmin(account, now);
             } catch (ApiException e) {
                 System.err.println("username_taken".equals(e.code())
                         ? "That username already exists."
                         : "A SuperAdmin already exists. There can be only one.");
                 return 1;
             }
-            System.out.println("Created SuperAdmin " + username + " (id " + id + "). You can now sign in with the client.");
+            System.out.println("Created SuperAdmin " + username + " (id " + id + ") on the " + (v2 ? "v2" : "v1 (old)")
+                    + " login. You can now sign in with the client" + (v2 ? " (version 12.1 or newer)." : "."));
             return 0;
         } finally {
             if (password != null) Arrays.fill(password, '\0');

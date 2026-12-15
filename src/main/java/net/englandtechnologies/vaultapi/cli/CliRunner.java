@@ -46,7 +46,7 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
             switch (command) {
                 case "migrate" -> exitCode = migrate.getObject().run();
                 case "create-user" -> exitCode = createUser.getObject().run(args);
-                case "create-superadmin" -> exitCode = createSuperAdmin.getObject().run();
+                case "create-superadmin" -> exitCode = createSuperAdmin.getObject().run(args);
                 case "reset-mfa" -> exitCode = resetMfa.getObject().run(args);
                 case "reset-login-scheme" -> exitCode = resetLoginScheme.getObject().run(args);
                 default -> {

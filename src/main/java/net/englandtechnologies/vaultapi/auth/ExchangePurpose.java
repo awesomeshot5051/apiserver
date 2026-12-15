@@ -9,5 +9,7 @@ public enum ExchangePurpose {
     /** Proving the password again from a signed-in session. */
     REAUTH,
     /** Registering a v2 key for an account that still signs in with v1. */
-    UPGRADE
+    UPGRADE,
+    /** Creating an account that signs in with the v2 login from the start. */
+    REGISTER
 }
