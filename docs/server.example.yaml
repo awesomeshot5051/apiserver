@@ -22,6 +22,30 @@ vault:
     # hashes in login_attempts.username_hash, so old audit rows no longer match new ones.
     server-secret: "CHANGE_ME"
 
+    # ---- The v2 login and session binding (server 3.2.0). Read docs/DEPLOY.md section 9 before changing any of these. ----
+    # Without BOTH server-id and public-origin every /v2 endpoint answers 404 and sessions are not bound: the server behaves like 3.1.0.
+    # The name of this server inside every signed login. Usually the public host name. Clients compare it with the host of the address they
+    # were set up with and refuse to sign in if it differs. Never taken from a request header.
+    # server-id: "api.englandtechnologies.net"
+    # The address clients use: https://host or https://host:port, nothing else (no path, no trailing slash). Every DPoP proof is compared
+    # with this plus the request path, never with the Host header, because the tunnel in front of the server can rewrite headers.
+    # public-origin: "https://api.englandtechnologies.net"
+    # session-binding:
+    #   # false: a sign-in without an install-key proof is refused (403 binding_required) and existing unbound sessions stop working.
+    #   # Needs public-origin. Set it to false only after every client is 12.1 or later and allow-unbound-sensitive has been false for a while.
+    #   allow-unbound: true
+    #   # false: sensitive requests (admin, password and email changes, second factors, vault slots, switch user, upgrade) and every
+    #   # request by an administrator from an unbound session get 403 binding_required. The production target once clients are 12.1.
+    #   allow-unbound-sensitive: true
+    # login-v2:
+    #   enabled: true               # false switches every /v2 endpoint off, whatever else is set
+    #   challenge-lifetime: 60s     # 5s to 5m
+    #   v1-hash-retention: 14d      # how long an upgraded account's old hash is kept for rollback, counted from its first v2 sign-in
+    # v1-login:
+    #   # false refuses the old login, every auth-key proof of the password, POST /v1/register and POST /v1/users, for everyone. Accounts
+    #   # still on the old login can then not sign in. There is no date; this is the switch.
+    #   enabled: true
+
   # Behind a tunnel or reverse proxy every request arrives from the tunnel process, so without this every
   # user would share one rate-limit bucket. List the address(es) the tunnel connects FROM (for
   # a tunnel on the same machine: 127.0.0.1 and ::1). Only requests from these peers are
@@ -64,6 +88,8 @@ vault:
   #   absolute-lifetime: 12h
   # limits:
   #   login-per-ip-per-minute: 20
+  #   proof-failures-per-ip-per-minute: 30        # refused DPoP proofs one address may cause; then its proofs are skipped with 429 (per process)
+  #   passkey-code-failures-per-ip-per-minute: 20 # wrong approval codes of a passkey-alone sign-in, per address
   #   max-failed-attempts: 5
   #   failure-window: 15m
   #   lockout-minutes: [5, 15, 30, 60]

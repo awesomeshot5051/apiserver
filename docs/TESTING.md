@@ -24,7 +24,8 @@ the production service account, so a query that needs more privilege fails here 
 - `VaultSyncIT`: switching `vault.sync.enabled` on does not make sync available, and there are no file endpoints.
 - `ProxyIT`: the Cloudflare tunnel address handling, trusted and untrusted.
 - `RateLimitIT`: refusals, wait time, one audit row per burst, separate buckets.
-- `MigrationIT`: a new database (nine migrations), the production path (baseline at 2, then only newer migrations), re-running, and the database itself refusing a second SuperAdmin.
+- The login v2 classes (`LoginV2IT`, `ReauthV2IT`, `UpgradeIT`, `RegisterV2IT`, `SessionBinding*IT`, `BindingOffIT`, `V1LoginOffIT`, the limit and timing classes), `DpopProofParserTest` (a fuzz test among them), `ClientBuiltProofsTest` (the real parser and decoder accept what the client builds; set `ETVG_CLIENT_PROOFS` to the client's `vault-core/build/client-proofs.txt` to run its 300-proof corpus), `ProofFailureLimitIT`, `DpopProofCostTest` (prints what a refused proof costs), `PasskeyBindingIT`, `PasswordlessApprovalIT`, `PasswordlessAddressLimitIT` (the approval code, its limits, and the confirmation step), `AdminNameRoutesIT`, `V2AccountCreationIT`.
+- `MigrationIT`: a new database (twelve migrations), the production path (baseline at 2, then only newer migrations), re-running, and the database itself refusing a second SuperAdmin.
 
 ## Writing a test
 

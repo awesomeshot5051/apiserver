@@ -2,6 +2,38 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow semantic versioning.
 
+## [3.2.0] - 2026-12-15
+
+Works with ETVaultGuard 12.1 or later for everything new; older clients keep working with the old login. Run `migrate` (schema version 12)
+before starting it. **Read [docs/DEPLOY.md](docs/DEPLOY.md) section 9 first.**
+
+### !IMPORTANT! What is and is not solved
+- The old login sends a key that is the same every time, so it can be replayed. The **v2 login** replaces it with a signature over a fresh
+  challenge. It does **not** make a vault account safe from offline password guessing by someone who has the database: the key slot is still
+  a verifier. The install key a client keeps is an unencrypted file. The replay memory and the proof-failure limiter are per process, so a
+  restart allows replay for up to a minute. Nothing on the server can tell that a person approving a passkey-alone sign-in did not start it.
+
+### Added
+- **The v2 login** (`/v2/auth/begin`, `/v2/auth/login`), re-authentication proofs (`/v2/auth/reauth/begin`, `reauth` in the bodies that took
+  `currentAuthKey`), the upgrade of an account (`/v2/auth/upgrade/begin`, `/v2/auth/upgrade`; states `V1`, `V2_PENDING`, `V2`), and the
+  `reset-login-scheme` command. Settings under `vault.security`: `server-id`, `public-origin`, `login-v2.*`, `v1-login.enabled`,
+  `session-binding.*`.
+- **Session binding** (DPoP, RFC 9449, with a body digest, RFC 9530): a session made with an install-key proof needs a fresh proof from that
+  key on every request. `403 binding_required`, `401 invalid_dpop_proof`, `401 use_dpop_nonce`. A cheap per-address limit on refused proofs
+  (`vault.limits.proof-failures-per-ip-per-minute`, 30).
+- **v2 registration** (`/v2/auth/register/begin`, `/v2/auth/register`) and `POST /v2/users`: an account is created with a public key and a proof
+  of possession, as `V2` with no old hash. `create-user` and `create-superadmin` create v2 accounts when the server serves v2 (`--scheme`).
+- **Passkey-alone sign-in asks the approver for a code** the starting app shows (`userCode`), shows the request's time, a coarse network and the
+  account, and needs a confirmation before the app gets the session. Five wrong codes end the ceremony; wrong codes are limited per address
+  (`vault.limits.passkey-code-failures-per-ip-per-minute`, 20).
+- **Names in the body.** `POST /v1/admin/access/templates/get`, `.../update`, `.../delete` and `POST /v1/admin/access/permissions/delete`. The old routes
+  with the name in the address still work, answer `Deprecation: true`, and answer 404 once the old login is off.
+
+### Changed
+- With `vault.security.v1-login.enabled=false`, `POST /v1/register` and `POST /v1/users` answer 404 as well.
+- Migration V10 and V11 (already applied) are unchanged. **V12** adds the passkey approval columns, the `CONFIRM` ceremony state and the
+  `REGISTER` purpose of `auth_exchanges`.
+
 ## [3.1.0] - 2026-12-12
 
 Works with ETVaultGuard 12.0 or later on the client for the vault. Run `migrate` (schema version 9) before starting it. Older
