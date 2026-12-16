@@ -636,7 +636,7 @@ A slot is opaque to the server. It checks sizes and shape, never contents, and i
 {"slotId":"<uuid>","type":"PASSWORD","slotVersion":1,"kdfFlags":0,"vaultKeyVersion":1,"wrapped":"<base64url, no padding>"}
 ```
 
-- `type` is `PASSWORD`, `RECOVERY` or `DEVICE`. Only `PASSWORD` is used so far.
+- `type` is `PASSWORD`, `RECOVERY` or `DEVICE`. `PASSWORD` and `RECOVERY` are used (the client makes a recovery slot with `PUT /v1/vault/slots`: the password slot unchanged and one `RECOVERY` slot); `DEVICE` is not.
 - `slotVersion` is 1 for now. The server accepts 1 to 255 and does not interpret it, so a later client can introduce a new wrapping
   scheme without a server change. `kdfFlags` is a number from 0 to 255 that the client defines (bit 0 will mean a device secret is
   part of the key derivation). The server stores it and does not interpret it either.
