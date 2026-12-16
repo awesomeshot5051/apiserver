@@ -21,7 +21,7 @@ it prints 1 or more for the right build. There is no new migration: schema versi
 ### !IMPORTANT! What is and is not solved
 - The old login sends a key that is the same every time, so it can be replayed. The **v2 login** replaces it with a signature over a fresh
   challenge. It does **not** make a vault account safe from offline password guessing by someone who has the database: the key slot is still
-  a verifier. The install key a client keeps is an unencrypted file. The replay memory and the proof-failure limiter are per process, so a
+  a verifier. The install key a client keeps is in the system keyring when the client finds one, and otherwise in an unencrypted file; a program running as the user can read either. The replay memory and the proof-failure limiter are per process, so a
   restart allows replay for up to a minute. Nothing on the server can tell that a person approving a passkey-alone sign-in did not start it.
 
 ### Added
