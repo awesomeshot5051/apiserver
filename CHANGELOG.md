@@ -2,10 +2,15 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow semantic versioning.
 
-## [3.2.0] - 2026-12-15
+## [3.2.0] - 2026-12-16
 
 Works with ETVaultGuard 12.1 or later for everything new; older clients keep working with the old login. Run `migrate` (schema version 12)
 before starting it. **Read [docs/DEPLOY.md](docs/DEPLOY.md) section 9 first.**
+
+**If you built a 3.2.0 jar earlier, build it again.** The version number did not change, but an earlier build does not report `loginScheme`
+(see "Passkey-only accounts" below), so a client cannot offer a passkey-only account the move to the v2 login. Check a jar with
+`unzip -p etvaultguard-api.jar 'BOOT-INF/classes/net/englandtechnologies/vaultapi/mfa/MfaDtos*SecurityStatusResponse.class' | grep -a -c loginScheme`;
+it prints 1 or more for the right build. There is no new migration: schema version 12 is still the last.
 
 ### Passkey-only accounts
 - `GET /v1/account/security` now says `loginScheme` (`V1`, `V2_PENDING` or `V2`), so a client that signed in with a passkey alone can
@@ -36,6 +41,8 @@ before starting it. **Read [docs/DEPLOY.md](docs/DEPLOY.md) section 9 first.**
   with the name in the address still work, answer `Deprecation: true`, and answer 404 once the old login is off.
 
 ### Changed
+- Key slots of type `RECOVERY` are now used by the client (a recovery key for the vault). Nothing changed on the server for this: the slots
+  endpoint already accepted the type, and a password change already keeps every slot but the password slot.
 - With `vault.security.v1-login.enabled=false`, `POST /v1/register` and `POST /v1/users` answer 404 as well.
 - Migration V10 and V11 (already applied) are unchanged. **V12** adds the passkey approval columns, the `CONFIRM` ceremony state and the
   `REGISTER` purpose of `auth_exchanges`.
