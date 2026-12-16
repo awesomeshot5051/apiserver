@@ -149,15 +149,22 @@ Logins, failures and rate-limit events are logged with the client address and th
 Read [API.md](API.md) section 12 for what each setting does and [docs/server.example.yaml](server.example.yaml) for the exact keys. **What to
 know first, stated plainly:**
 
-- The install key a client keeps is an **unencrypted file**. A stolen key file is a stolen binding. Binding protects a stolen token, not a
-  computer that is compromised.
+- The install key a client keeps is in the **system keyring** when the client finds one (Linux libsecret has been run; Windows and macOS have
+  not) and otherwise in an **unencrypted file**. A stolen key file is a stolen binding, and a program running as the user can ask the keyring
+  for the key. Binding protects a stolen token, not a computer that is compromised.
 - For an account with a vault, the key slot is still a verifier that someone with the database can guess passwords against. Nothing in
   this rollout makes the database safe from guessing.
 - The replay memory and the proof-failure limiter are **per process**. After a restart, a captured request can be replayed for up to a
   minute. A shared address (one office, one household) shares one allowance of 30 refused proofs a minute.
-- An account moved to v2 is `V2_PENDING` until its first v2 sign-in; the old login still works during that time.
-- **Passkey-only accounts** never use the password login and are **never upgraded**. A password change on a v2 account clears its old hash
-  and removes the `reset-login-scheme` rollback.
+- An account moved to v2 is `V2_PENDING` until its first v2 sign-in, or its first right v2 proof of the password; the old login still works
+  during that time. A password change on a v2 account clears its old hash and removes the `reset-login-scheme` rollback.
+- **Passkey-only accounts** never use the password login, so the automatic upgrade at a password sign-in never runs for them. Client 12.1
+  offers the upgrade after a passkey sign-in: the person types the password once. The account is then `V2_PENDING`, and it becomes `V2` at
+  its first right v2 proof of the password (any sensitive action), because it can never make a v2 sign-in. **Upgrade such accounts before
+  step 6.** With the old login off they can still sign in with the passkey but can do no sensitive action, and the upgrade can no longer be
+  made. This needs a server build that reports `loginScheme` (9.1).
+- **Vault recovery keys** (client 12.1) are ordinary `RECOVERY` key slots in the slots endpoint. Nothing changed on the server for them, and
+  a password change keeps them.
 - Sign-in with a passkey alone has a residual risk: a person who is talked into typing an attacker's code and confirming gives the
   attacker a session bound to the attacker's key.
 - **Cloudflare:** only `DPoP-Nonce` is verified to pass through the tunnel so far. `DPoP`, `Content-Digest`, `Authorization: DPoP ...`,
@@ -171,6 +178,16 @@ know first, stated plainly:**
    `CONFIRM` ceremony state, and the `REGISTER` challenge purpose). Migrations only go forward; there is no way to un-apply V12.
 2. Build the jar (`./gradlew bootJar`) and copy it next to the old one, but do not start it yet. **The 3.2.0 jar needs V11, and the passkey
    and registration code needs V12**, so the schema must be migrated before it starts.
+3. **Check the jar you are about to deploy.** The jar in `build/libs` is only as new as your last `./gradlew bootJar`, and a 3.2.0 jar built
+   before 2026-12-16 does not report `loginScheme`, so a client cannot offer a passkey-only account the upgrade. This must print 1 or more:
+   `unzip -p etvaultguard-api.jar 'BOOT-INF/classes/net/englandtechnologies/vaultapi/mfa/MfaDtos*SecurityStatusResponse.class' | grep -a -c loginScheme`
+4. **Check the trusted proxy block in your production `server.yaml` before testing** (section 3 shows it). The per-address limits (30 refused
+   proofs a minute, 20 wrong passkey codes a minute, and the login, prelogin and registration limits that were there before) key on the
+   client address. Behind cloudflared every request comes from the tunnel unless `vault.proxy.trusted-addresses` and
+   `client-ip-header: CF-Connecting-IP` are set. If they are not, the whole internet shares one bucket: someone sending 30 bad proofs a
+   minute makes every request that carries a proof answer `429` (requests with no proof, such as an old client's sign-in, are not
+   affected), and anyone can use up the wrong-code allowance of every passkey-alone sign-in. The "network" shown on the approval page is
+   empty without it.
 
 ### 9.2 The order
 
@@ -178,7 +195,7 @@ know first, stated plainly:**
 |---|---|---|
 | 1 | Stop the service, run `sudo -u etvg-api java -jar etvaultguard-api.jar migrate` (expect one migration, to version 12), start 3.2.0. **Server first.** | none new: v2 stays off (404) and nothing changes for clients |
 | 2 | Turn the v2 login and binding on. Restart. Old clients keep working. | `server-id: "api.englandtechnologies.net"` and `public-origin: "https://api.englandtechnologies.net"` (exactly what clients use) under `vault.security`; leave the rest at the defaults |
-| 3 | Verify the tunnel (section 9.3). Ship client 12.1. Each account is upgraded on its first sign-in with 12.1. Watch the list of accounts still on the old login (`GET /v1/admin/users` shows `authScheme`). | |
+| 3 | Verify the tunnel (section 9.3). Ship client 12.1. Each account is upgraded on its first sign-in with 12.1; a passkey-only account is upgraded when its owner types the password after a passkey sign-in. Watch the list of accounts still on the old login (`GET /v1/admin/users` shows `authScheme`). | |
 | 4 | When every client you care about is 12.1: refuse sensitive actions from unbound sessions. | `session-binding.allow-unbound-sensitive: false` |
 | 5 | Later: refuse unbound sign-ins altogether. | `session-binding.allow-unbound: false` |
 | 6 | Last, and only when no account you need is still on the old login (an account on it cannot sign in afterwards): switch the old login off. **An account that signs in with a passkey alone is on the old login until its owner has typed the password once after a passkey sign-in with client 12.1 or later** (the client offers it). With the old login off such an account still signs in with its passkey but can no longer do any sensitive action (change the password, the security settings, the vault slots), and the upgrade can no longer be made, because it needs the old proof. | `v1-login.enabled: false` |
@@ -215,6 +232,11 @@ no reason for a refusal, so to see where a header is lost compare what the clien
 | An account was created as v2 (registration, `POST /v2/users`, or a command) | It never had an old hash, so it cannot go back. |
 | The whole release | Do **not** start a jar older than 3.2.0 against this database once any account is v2 or any V12 data exists: 3.1.0 cannot sign in an account that has no old hash, and V10 to V12 cannot be undone. Restore the backup from step 9.1 instead, which also discards what happened since. |
 
+**Rollback after testing.** Registering a test account with client 12.1 creates a v2 account with no old hash, and so does an account made by
+`create-user` or `create-superadmin` (they are v2 by default; `--scheme=v1` makes an old-login account). After that an older jar cannot be
+started safely. The way back is the backup from 9.1, or deleting the test accounts first. So take the backup, keep **one existing admin on
+the old login** until the new flow works for you, and do not create your only admin with the command's default.
+
 ### 9.5 After the restart
 
 A restart empties the replay memory and the failure limiters. Challenges, nonces' validity and sessions are in the database or stateless and
@@ -225,3 +247,5 @@ survive. Passkey approval codes expire with their five-minute ceremony.
 - `GET /v1/health` is `ONLINE`; the log has no "The v2 login is off" warning once step 2 is done.
 - A new `sessions.install_id` is written for a client 12.1 sign-in.
 - `users.auth_scheme` moves `V1` to `V2_PENDING` to `V2`; `SELECT COUNT(*) FROM users WHERE auth_scheme = 'V1'` is what is left for step 6.
+  `SELECT username, auth_scheme FROM users;` shows each account. A passkey-only account is `V2_PENDING` after the person typed the password
+  once, and `V2` after its next sensitive action (for example opening the Security window and changing a setting).
