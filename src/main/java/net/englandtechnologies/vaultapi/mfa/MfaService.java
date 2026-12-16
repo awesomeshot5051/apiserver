@@ -255,7 +255,7 @@ public class MfaService {
         return new SecurityStatusResponse(true, contact.email(), contact.verified(), email.available(),
                 mfa.findTotp(a.userId()).filter(MfaRepository.TotpRow::confirmed).isPresent(),
                 mfa.unusedRecoveryCodes(a.userId()), passkeys.available(), keys, mfaPolicy.requiredFor(a.user()),
-                a.user().passkeyLogin(), passkeys.available() && settings.passkeyLoginAllowed());
+                a.user().passkeyLogin(), passkeys.available() && settings.passkeyLoginAllowed(), a.user().authScheme().name());
     }
 
     /**

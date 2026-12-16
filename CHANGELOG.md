@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 Works with ETVaultGuard 12.1 or later for everything new; older clients keep working with the old login. Run `migrate` (schema version 12)
 before starting it. **Read [docs/DEPLOY.md](docs/DEPLOY.md) section 9 first.**
 
+### Passkey-only accounts
+- `GET /v1/account/security` now says `loginScheme` (`V1`, `V2_PENDING` or `V2`), so a client that signed in with a passkey alone can
+  choose the right kind of password proof and offer the upgrade.
+- The first right v2 proof of the password (`reauth`) on a `V2_PENDING` account now makes it `V2`, like a first v2 sign-in. An account that
+  signs in with a passkey alone can never make that sign-in, so it would otherwise stay `V2_PENDING` for good with its old hash kept.
+
 ### !IMPORTANT! What is and is not solved
 - The old login sends a key that is the same every time, so it can be replayed. The **v2 login** replaces it with a signature over a fresh
   challenge. It does **not** make a vault account safe from offline password guessing by someone who has the database: the key slot is still

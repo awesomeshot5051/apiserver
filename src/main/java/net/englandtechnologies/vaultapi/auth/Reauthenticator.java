@@ -22,7 +22,7 @@ import java.util.Optional;
  * <ul>
  * <li><b>V1</b> accounts send {@code currentAuthKey}, as before. A v2 proof from a V1 account is refused.</li>
  * <li><b>V2_PENDING and V2</b> accounts send a {@link ReauthProof}: a signature over a single-use challenge from
- * {@code POST /v2/auth/reauth/begin}. {@code currentAuthKey} is <b>refused</b> with the uniform {@code 401 invalid_credentials},
+ * {@code POST /v2/auth/reauth/begin}. The first right one on a V2_PENDING account makes it V2, like a first v2 sign-in. {@code currentAuthKey} is <b>refused</b> with the uniform {@code 401 invalid_credentials},
  * so an auth key captured from a v1 login can never change anything on an account that has moved to v2.</li>
  * </ul>
  *
@@ -144,6 +144,12 @@ public class Reauthenticator {
             recordWrongProof(user, ip, usernameHash, now);
             log.info("Wrong v2 proof while changing security settings for {} from {}", user.username(), ip);
             throw ApiException.invalidCredentials();
+        }
+        // A right proof of the password with the account's key shows that v2 works end to end for it, which is what a first v2 sign-in
+        // shows. An account that signs in with a passkey alone can never make that sign-in (the password login is refused for it), so
+        // without this it would stay V2_PENDING for good, with its v1 hash kept for good.
+        if (user.authScheme() == AuthScheme.V2_PENDING && users.markV2Active(user.id(), now)) {
+            log.info("{} proved the password with its v2 key for the first time, v1 is now refused for the account", user.username());
         }
         return challenge;
     }

@@ -501,7 +501,10 @@ body carries `"currentAuthKey"`, the key derived from the current password as fo
 `401 invalid_credentials` and counts as a failed login.
 
 - `GET /v1/account/security` returns `{"ok":true,"email":"..."|null,"emailVerified":false,"emailAvailable":true,"totpEnabled":false,
-  "recoveryCodesLeft":0,"passkeysAvailable":true,"passkeys":[{"id","name","createdAt","lastUsedAt"}]}`.
+  "recoveryCodesLeft":0,"passkeysAvailable":true,"passkeys":[{"id","name","createdAt","lastUsedAt"}],"mfaRequired":false,
+  "passkeyLogin":false,"passkeyLoginAllowed":false,"loginScheme":"V1"}`. `loginScheme` is `V1`, `V2_PENDING` or `V2`: how the account proves
+  its password. A client that signed in with a passkey alone has no other way to learn it, and needs it to choose between an auth key and
+  a v2 proof. A client only ever raises what it remembers from it, never lowers it.
 - `POST /v1/account/mfa/totp/begin` `{"currentAuthKey"}` returns `{"ok":true,"secret":"<base32>","uri":"otpauth://totp/..."}`. The
   secret does nothing yet. `400` if an authenticator app is already on.
 - `POST /v1/account/mfa/totp/confirm` `{"code"}` turns it on if the code is right (`400` if not) and returns
@@ -787,11 +790,18 @@ The account then has three states, `auth_scheme` in the database:
 - `V1`: signs in with the old login.
 - `V2_PENDING`: has a key, and the old login **still works** until the first v2 sign-in. The client signs in with v2 right after the
   upgrade so the account is not left here.
-- `V2`: set by the first successful v2 sign-in. The old login is refused. The old hash is kept for `v1-hash-retention` (14 days) so the
+- `V2`: set by the first successful v2 sign-in, or by the first right v2 proof of the password. The old login is refused. The old hash is kept for `v1-hash-retention` (14 days) so the
   operator can roll back with `reset-login-scheme`, and is then cleared. Changing the password on a v2 account stores no new old hash and
   **removes the rollback**: after it the command refuses.
 
-An account that signs in with a passkey alone never uses the password login, so it is never upgraded by it.
+An account that signs in with a passkey alone never uses the password login, so the automatic upgrade at a password sign-in never
+runs for it. It is upgraded **from the passkey session instead**: the client reads `loginScheme` from `GET /v1/account/security`, and for
+an account still on `V1` asks the person for the password once and makes the same `POST /v2/auth/upgrade` request as above (the old proof
+of the password, the new key signing the transcript, a fresh code when the account has an authenticator app). It makes no v2 sign-in
+afterwards, because the server refuses both password logins for such an account, so the account stays `V2_PENDING` until the first **right
+v2 proof of the password** on a sensitive request (`reauth`, section 5): that proof shows the key works end to end, exactly as a first v2
+sign-in does, and makes the account `V2` (the retention period for the old hash starts then). The client offers the upgrade again at
+every passkey sign-in until it is done.
 
 ### 12.6 Registering with v2
 

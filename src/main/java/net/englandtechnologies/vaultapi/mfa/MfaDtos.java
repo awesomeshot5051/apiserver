@@ -67,11 +67,13 @@ public final class MfaDtos {
     /**
      * @param emailAvailable   the server can send mail (verification codes)
      * @param passkeysAvailable the server knows its web address, so passkeys can be used
+     * @param loginScheme      {@code V1}, {@code V2_PENDING} or {@code V2}: how the account proves its password. A client that signed in
+     *                         with a passkey alone has no other way to learn it, and needs it to choose the right kind of proof
      */
     public record SecurityStatusResponse(boolean ok, String email, boolean emailVerified, boolean emailAvailable,
                                          boolean totpEnabled, int recoveryCodesLeft, boolean passkeysAvailable,
                                          List<PasskeyInfo> passkeys, boolean mfaRequired, boolean passkeyLogin,
-                                         boolean passkeyLoginAllowed) {
+                                         boolean passkeyLoginAllowed, String loginScheme) {
     }
 
     /** @param enabled true to sign in with a passkey instead of the password */

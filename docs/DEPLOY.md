@@ -181,7 +181,7 @@ know first, stated plainly:**
 | 3 | Verify the tunnel (section 9.3). Ship client 12.1. Each account is upgraded on its first sign-in with 12.1. Watch the list of accounts still on the old login (`GET /v1/admin/users` shows `authScheme`). | |
 | 4 | When every client you care about is 12.1: refuse sensitive actions from unbound sessions. | `session-binding.allow-unbound-sensitive: false` |
 | 5 | Later: refuse unbound sign-ins altogether. | `session-binding.allow-unbound: false` |
-| 6 | Last, and only when no account you need is still on the old login (an account on it cannot sign in afterwards): switch the old login off. | `v1-login.enabled: false` |
+| 6 | Last, and only when no account you need is still on the old login (an account on it cannot sign in afterwards): switch the old login off. **An account that signs in with a passkey alone is on the old login until its owner has typed the password once after a passkey sign-in with client 12.1 or later** (the client offers it). With the old login off such an account still signs in with its passkey but can no longer do any sensitive action (change the password, the security settings, the vault slots), and the upgrade can no longer be made, because it needs the old proof. | `v1-login.enabled: false` |
 
 Do each step on its own and watch the log for a day before the next. After step 6 the old routes that carry a name in the address
 (`/v1/admin/access/templates/{name}`, `/v1/admin/access/permissions/{action}`) answer 404, and so do `POST /v1/register` and `POST /v1/users`.
