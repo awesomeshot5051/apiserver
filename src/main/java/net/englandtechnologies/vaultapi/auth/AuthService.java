@@ -7,6 +7,7 @@ import net.englandtechnologies.vaultapi.auth.AuthDtos.LoginOutcome;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.OkResponse;
 import net.englandtechnologies.vaultapi.auth.AuthDtos.PreloginResponse;
 import net.englandtechnologies.vaultapi.config.VaultProperties;
+import net.englandtechnologies.vaultapi.sessionBinding.BindingPolicy;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,13 +66,16 @@ public class AuthService {
     private final VaultProperties.Session sessionConfig;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings;
+    private final BindingPolicy binding;
 
     public AuthService(UserRepository users, SessionRepository sessions, LoginAttemptRepository attempts,
                        ServerHasher hasher, ServerSecrets secrets, KdfProfileCache kdfProfiles,
                        PolicyEngine policies,
                        SessionIssuer issuer, MfaLoginGate mfaGate, MfaPolicy mfaPolicy,
                        SystemSettingsRepository settings, RateLimiters limiters, VaultProperties properties,
-                       Clock clock, TransactionTemplate tx) {
+                       Clock clock, TransactionTemplate tx,
+                       net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings, BindingPolicy binding) {
         this.users = users;
         this.sessions = sessions;
         this.attempts = attempts;
@@ -87,6 +91,8 @@ public class AuthService {
         this.sessionConfig = properties.session();
         this.clock = clock;
         this.tx = tx;
+        this.loginSettings = loginSettings;
+        this.binding = binding;
     }
 
     // ------------------------------------------------------------------ prelogin
@@ -123,17 +129,7 @@ public class AuthService {
         LocalDateTime now = now();
 
         // 1. Rate limits first, before any hashing work.
-        String key = RateLimiters.limiterKey(remoteAddress);
-        SlidingWindowLimiter.Decision perIp = limiters.loginPerIp.tryAcquire(key);
-        SlidingWindowLimiter.Decision global = perIp.allowed() ? limiters.loginGlobal.tryAcquire("global") : perIp;
-        if (!perIp.allowed() || !global.allowed()) {
-            SlidingWindowLimiter.Decision denied = perIp.allowed() ? global : perIp;
-            if (denied.firstRejection()) {
-                attempts.insert(secrets.usernameHash(normalized.orElse("")), null, ip, AttemptOutcome.RATE_LIMITED, now);
-                log.warn("Login rate limit reached for {}", perIp.allowed() ? "all clients" : "client " + ip);
-            }
-            throw ApiException.rateLimited(denied.retryAfterSeconds());
-        }
+        enforceLoginLimits(remoteAddress, normalized, ip, now);
 
         // 2. Input validation. These checks do not depend on whether the account exists.
         String username = normalized.orElseThrow(ApiException::badRequest);
@@ -145,7 +141,11 @@ public class AuthService {
         // An account that signs in with a passkey does not sign in with the password: it is treated like a
         // disabled one, so the answer is the same as for a wrong password and nothing is revealed.
         boolean passwordless = found.isPresent() && found.get().passkeyLogin() && settings.passkeyLoginAllowed();
-        boolean eligible = found.isPresent() && found.get().isActive() && !found.get().isLocked(now) && !passwordless;
+        // An account that has finished moving to v2 (or the whole server, with the v1 login switched off) does not sign in with an
+        // auth key any more. Nothing is tested for it, so no failure is counted, and the answer is the uniform one.
+        boolean v1Allowed = loginSettings.v1Login().enabled() && found.isPresent()
+                && found.get().authScheme() != AuthScheme.V2 && found.get().authHash() != null;
+        boolean eligible = found.isPresent() && found.get().isActive() && !found.get().isLocked(now) && !passwordless && v1Allowed;
         String hashToCheck = eligible ? found.get().authHash() : hasher.dummyHash();
         boolean matches = hasher.verify(authKeyText, hashToCheck);
 
@@ -164,32 +164,70 @@ public class AuthService {
             attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.LOCKED, now);
             throw ApiException.invalidCredentials();
         }
+        if (!v1Allowed) {
+            attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.SCHEME_MISMATCH, now);
+            throw ApiException.invalidCredentials();
+        }
         if (!matches) {
-            // One transaction, so a wrong password costs exactly one database commit, the same as
-            // the unknown, disabled and locked cases that only write the audit row.
-            tx.executeWithoutResult(status -> {
-                users.recordFailure(user.id(), now);
-                attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
-            });
+            recordBadCredentials(user, usernameHash, ip, now);
             log.info("Failed login for {} from {}", username, ip);
             throw ApiException.invalidCredentials();
         }
 
-        // 4. The key is right. With a second factor on the account the person is not signed in yet: the
-        // failure counters stay as they are (so guessing the second factor is limited like guessing the
-        // password) and a short-lived challenge is handed out instead of a session.
+        // 4 and 5. The key is right: a second factor if the account has one, otherwise a session.
         String upgradedHash = hasher.needsRehash(user.authHash()) ? hasher.hash(authKeyText) : null;
-        Optional<AuthDtos.MfaRequiredResponse> challenge = mfaGate.challengeFor(user.id(), ip, now);
+        return completeLogin(user, ip, usernameHash, upgradedHash, now);
+    }
+
+    /**
+     * Applies the login rate limits, per address and in total, the same for every login protocol. A refusal is
+     * audited once per window (the first rejection) and ends the request.
+     */
+    void enforceLoginLimits(String remoteAddress, Optional<String> normalizedUsername, String ip, LocalDateTime now) {
+        String key = RateLimiters.limiterKey(remoteAddress);
+        SlidingWindowLimiter.Decision perIp = limiters.loginPerIp.tryAcquire(key);
+        SlidingWindowLimiter.Decision global = perIp.allowed() ? limiters.loginGlobal.tryAcquire("global") : perIp;
+        if (!perIp.allowed() || !global.allowed()) {
+            SlidingWindowLimiter.Decision denied = perIp.allowed() ? global : perIp;
+            if (denied.firstRejection()) {
+                attempts.insert(secrets.usernameHash(normalizedUsername.orElse("")), null, ip, AttemptOutcome.RATE_LIMITED, now);
+                log.warn("Login rate limit reached for {}", perIp.allowed() ? "all clients" : "client " + ip);
+            }
+            throw ApiException.rateLimited(denied.retryAfterSeconds());
+        }
+    }
+
+    /**
+     * Records one wrong credential for an existing, active, unlocked account. One transaction, so a wrong password costs
+     * exactly one database commit, the same as the unknown, disabled and locked cases that only write the audit row.
+     */
+    void recordBadCredentials(UserRow user, byte[] usernameHash, String ip, LocalDateTime now) {
+        tx.executeWithoutResult(status -> {
+            users.recordFailure(user.id(), now);
+            attempts.insert(usernameHash, user.id(), ip, AttemptOutcome.BAD_CREDENTIALS, now);
+        });
+    }
+
+    /**
+     * The last step of a login that proved the password, whichever protocol proved it. With a second factor on the account
+     * the person is not signed in yet: the failure counters stay as they are (so guessing the second factor is limited like
+     * guessing the password) and a short-lived challenge is handed out instead of a session.
+     *
+     * @param upgradedHash a replacement v1 verifier hash to store, or null
+     */
+    LoginOutcome completeLogin(UserRow user, String ip, byte[] usernameHash, String upgradedHash, LocalDateTime now) {
+        // Decide the binding first: with unbound sign-ins switched off, a sign-in without an install key ends here, before a
+        // second-factor challenge or a session exists.
+        String installId = binding.installIdForNewSession();
+        Optional<AuthDtos.MfaRequiredResponse> challenge = mfaGate.challengeFor(user.id(), ip, installId, now);
         if (challenge.isPresent()) {
             if (upgradedHash != null) {
                 users.replaceAuthHash(user.id(), upgradedHash);
             }
-            log.info("Password accepted for {} from {}, second factor required", username, ip);
+            log.info("Password accepted for {} from {}, second factor required", user.username(), ip);
             return challenge.get();
         }
-
-        // 5. Success.
-        return issuer.issue(user, ip, usernameHash, upgradedHash, now);
+        return issuer.issue(user, ip, usernameHash, upgradedHash, installId, now);
     }
 
     // ------------------------------------------------------------------ keepalive and logout
@@ -202,7 +240,8 @@ public class AuthService {
         throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
 
         LocalDateTime now = now();
-        byte[] tokenHash = tokenHashFrom(authorizationHeader);
+        Presented presented = presented(authorizationHeader);
+        byte[] tokenHash = presented.hash();
         SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now)
                 .orElseThrow(ApiException::invalidSession);
 
@@ -212,6 +251,7 @@ public class AuthService {
             sessions.revoke(tokenHash, now);
             throw ApiException.invalidSession();
         }
+        binding.check(presented.scheme(), session.installId(), session.userId());
 
         LocalDateTime newIdle = min(now.plus(sessionConfig.idleTimeout()), session.absoluteExpiresAt());
         sessions.touch(tokenHash, now, newIdle);
@@ -223,7 +263,8 @@ public class AuthService {
     /**
      * A resolved session: who it belongs to and which token it is.
      */
-    public record AuthenticatedSession(String userId, byte[] tokenHash, String impersonatorId, LocalDateTime absoluteExpiresAt) {
+    public record AuthenticatedSession(String userId, byte[] tokenHash, String impersonatorId, LocalDateTime absoluteExpiresAt,
+                                       String installId) {
         public boolean isImpersonated() {
             return impersonatorId != null;
         }
@@ -251,14 +292,18 @@ public class AuthService {
      * needs in order to satisfy it: security settings, email, and changing the password.
      */
     public AuthenticatedSession authenticateForSecuritySetup(String authorizationHeader) {
-        byte[] tokenHash = tokenHashFrom(authorizationHeader);
+        Presented presented = presented(authorizationHeader);
+        byte[] tokenHash = presented.hash();
         SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now())
                 .orElseThrow(ApiException::invalidSession);
         Optional<UserRow> user = users.findById(session.userId());
         if (user.isEmpty() || !user.get().isActive()) {
             throw ApiException.invalidSession();
         }
-        return new AuthenticatedSession(session.userId(), tokenHash, session.impersonatorId(), session.absoluteExpiresAt());
+        // The binding of the session to an install key, and the rules for sessions that have none (docs/LOGIN_V2_PLAN.md 6.4).
+        binding.check(presented.scheme(), session.installId(), session.userId());
+        return new AuthenticatedSession(session.userId(), tokenHash, session.impersonatorId(), session.absoluteExpiresAt(),
+                session.installId());
     }
 
     /**
@@ -272,8 +317,10 @@ public class AuthService {
         throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
 
         LocalDateTime now = now();
-        byte[] tokenHash = tokenHashFrom(authorizationHeader);
-        sessions.findActive(tokenHash, now).orElseThrow(ApiException::invalidSession);
+        Presented presented = presented(authorizationHeader);
+        byte[] tokenHash = presented.hash();
+        SessionRepository.ActiveSession session = sessions.findActive(tokenHash, now).orElseThrow(ApiException::invalidSession);
+        binding.check(presented.scheme(), session.installId(), session.userId());
         sessions.revoke(tokenHash, now);
         return new OkResponse(true);
     }
@@ -286,15 +333,28 @@ public class AuthService {
         }
     }
 
-    private byte[] tokenHashFrom(String authorizationHeader) {
-        if (authorizationHeader == null || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+    /** The token a request presented, and the scheme it used ("Bearer", or "DPoP" for a session bound to an install key). */
+    private record Presented(String scheme, byte[] hash) {
+    }
+
+    private Presented presented(String authorizationHeader) {
+        String scheme;
+        int skip;
+        if (authorizationHeader != null && authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            scheme = "Bearer";
+            skip = 7;
+        } else if (authorizationHeader != null && loginSettings.bindingActive()
+                && authorizationHeader.regionMatches(true, 0, "DPoP ", 0, 5)) {
+            scheme = "DPoP";
+            skip = 5;
+        } else {
             throw ApiException.invalidSession();
         }
-        String token = authorizationHeader.substring(7).trim();
+        String token = authorizationHeader.substring(skip).trim();
         if (decodeFixed(token, TOKEN_BYTES).isEmpty()) {
             throw ApiException.invalidSession();
         }
-        return sha256(token);
+        return new Presented(scheme, sha256(token));
     }
 
     private static Optional<byte[]> decodeFixed(String text, int expectedBytes) {

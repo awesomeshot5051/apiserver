@@ -20,23 +20,27 @@ public final class MfaDtos {
     public record MfaPollRequest(String mfaToken, String ceremonyId) {
     }
 
-    /** Proof, for a sensitive change, that the person at the keyboard knows the password. */
-    public record ReauthRequest(String currentAuthKey) {
+    /**
+     * Proof, for a sensitive change, that the person at the keyboard knows the password: {@code currentAuthKey} for an account
+     * on v1, {@code reauth} for an account on v2 (docs/LOGIN_V2_PLAN.md). The same two fields are on every request below that
+     * needs the password again.
+     */
+    public record ReauthRequest(String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     public record CodeRequest(String code) {
     }
 
-    public record PasskeyBeginRequest(String currentAuthKey, String name) {
+    public record PasskeyBeginRequest(String currentAuthKey, String name, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
-    public record PasskeyDeleteRequest(String currentAuthKey) {
+    public record PasskeyDeleteRequest(String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     public record CeremonyPollRequest(String ceremonyId) {
     }
 
-    public record EmailChangeRequest(String currentAuthKey, String email) {
+    public record EmailChangeRequest(String currentAuthKey, String email, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     /**
@@ -63,21 +67,25 @@ public final class MfaDtos {
     /**
      * @param emailAvailable   the server can send mail (verification codes)
      * @param passkeysAvailable the server knows its web address, so passkeys can be used
+     * @param loginScheme      {@code V1}, {@code V2_PENDING} or {@code V2}: how the account proves its password. A client that signed in
+     *                         with a passkey alone has no other way to learn it, and needs it to choose the right kind of proof
      */
     public record SecurityStatusResponse(boolean ok, String email, boolean emailVerified, boolean emailAvailable,
                                          boolean totpEnabled, int recoveryCodesLeft, boolean passkeysAvailable,
                                          List<PasskeyInfo> passkeys, boolean mfaRequired, boolean passkeyLogin,
-                                         boolean passkeyLoginAllowed) {
+                                         boolean passkeyLoginAllowed, String loginScheme) {
     }
 
     /** @param enabled true to sign in with a passkey instead of the password */
-    public record PasswordlessRequest(String currentAuthKey, Boolean enabled) {
+    public record PasswordlessRequest(String currentAuthKey, Boolean enabled, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     /**
      * @param pollToken secret of the app that started the sign-in; the browser never sees it
+     * @param userCode  eight characters the app shows and the approver must type in the browser; only a keyed hash is stored
      */
-    public record PasswordlessStartResponse(boolean ok, String ceremonyId, String url, String pollToken, int expiresInSeconds) {
+    public record PasswordlessStartResponse(boolean ok, String ceremonyId, String url, String pollToken, int expiresInSeconds,
+                                            String userCode) {
     }
 
     public record PasswordlessPollRequest(String ceremonyId, String pollToken) {

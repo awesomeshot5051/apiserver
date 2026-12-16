@@ -105,7 +105,7 @@ public class VaultService {
         }
         List<Slot> slots = parseSet(body.slots());
         // The cheap checks are done. Now the password: it is hashed, and a wrong one counts as a failed login.
-        reauth.require(userId, body.currentAuthKey(), remoteAddress);
+        reauth.require(userId, body.currentAuthKey(), body.reauth(), remoteAddress);
 
         LocalDateTime now = now();
         int expected = body.expectedRevision();

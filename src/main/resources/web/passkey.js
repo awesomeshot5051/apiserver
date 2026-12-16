@@ -80,25 +80,95 @@
     };
   }
 
-  async function run() {
+  var details = null;
+  var codeBox = document.getElementById('code');
+  var context = document.getElementById('context');
+
+  function describe() {
+    var when = details.requestedAt ? new Date(details.requestedAt).toLocaleString() : 'a moment ago';
+    var where = details.network ? 'from the network ' + details.network : 'from a network that could not be identified';
+    return 'Requested at ' + when + ' ' + where + '.';
+  }
+
+  async function fetchOptions() {
+    var response = await fetch(base + '/options', { headers: { 'Accept': 'application/json' } });
+    if (!response.ok) { throw new Error('expired'); }
+    ceremony = await response.json();
+  }
+
+  async function send(path, body) {
+    return fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  }
+
+  async function approve() {
     button.disabled = true;
-    say('Waiting for your passkey...');
+    say('Approving...');
     try {
-      var credential = ceremony.purpose === 'REGISTER'
-        ? await register(ceremony.options.publicKey)
-        : await authenticate(ceremony.options.publicKey);
-      var response = await fetch(base + '/finish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(credential)
-      });
+      var response = await send('/confirm');
       if (!response.ok) {
-        fail('The server did not accept this passkey. Go back to ETVaultGuard and start again.');
+        fail('The server did not accept this. Go back to ETVaultGuard and start again.');
         button.hidden = true;
         return;
       }
       title.textContent = 'Done';
       lead.textContent = 'You can close this tab and go back to ETVaultGuard.';
+      context.textContent = '';
+      button.hidden = true;
+      say('Sign-in approved.', 'ok');
+    } catch (e) {
+      fail('That did not work. You can try again.');
+    }
+  }
+
+  function askToConfirm(username) {
+    title.textContent = 'Approve this sign-in?';
+    lead.textContent = 'The passkey you used belongs to the account "' + username + '". Approve only if you started this sign-in '
+      + 'just now in the ETVaultGuard app.';
+    context.textContent = describe();
+    button.textContent = 'Approve sign-in';
+    button.disabled = false;
+    button.removeEventListener('click', run);
+    button.addEventListener('click', approve);
+    say('');
+  }
+
+  async function run() {
+    button.disabled = true;
+    say('');
+    try {
+      if (details.codeRequired) {
+        // The code shown in the app has to be typed first. A wrong one says nothing about why it was wrong.
+        var checked = await send('/code', { code: codeBox.value });
+        if (!checked.ok) {
+          fail(checked.status === 429 ? 'Too many tries. Wait a minute and start again in the app.'
+            : 'That code was not accepted. Check the code in the ETVaultGuard app.');
+          return;
+        }
+        codeBox.hidden = true;
+        await fetchOptions();
+      }
+      say('Waiting for your passkey...');
+      var credential = ceremony.purpose === 'REGISTER'
+        ? await register(ceremony.options.publicKey)
+        : await authenticate(ceremony.options.publicKey);
+      var response = await send('/finish', credential);
+      if (!response.ok) {
+        fail('The server did not accept this passkey. Go back to ETVaultGuard and start again.');
+        button.hidden = true;
+        return;
+      }
+      var result = await response.json();
+      if (result.confirm) {
+        askToConfirm(result.username);
+        return;
+      }
+      title.textContent = 'Done';
+      lead.textContent = 'You can close this tab and go back to ETVaultGuard.';
+      context.textContent = '';
       button.hidden = true;
       say('Passkey accepted.', 'ok');
     } catch (e) {
@@ -113,17 +183,31 @@
       return;
     }
     try {
-      var response = await fetch(base + '/options', { headers: { 'Accept': 'application/json' } });
+      var response = await fetch(base + '/details', { headers: { 'Accept': 'application/json' } });
       if (!response.ok) { throw new Error('expired'); }
-      ceremony = await response.json();
+      details = await response.json();
+      if (!details.codeRequired) {
+        await fetchOptions();
+      }
     } catch (e) {
       lead.textContent = 'This link has expired or was already used. Go back to ETVaultGuard and start again.';
       return;
     }
-    title.textContent = ceremony.purpose === 'REGISTER' ? 'Add a passkey' : 'Sign in with a passkey';
-    lead.textContent = ceremony.purpose === 'REGISTER'
-      ? 'Press Continue, then follow your device\'s prompt to create the passkey.'
-      : 'Press Continue, then use your passkey.';
+    if (details.purpose === 'REGISTER') {
+      title.textContent = 'Add a passkey';
+      lead.textContent = 'Press Continue, then follow your device\'s prompt to create the passkey.';
+    } else if (details.codeRequired) {
+      title.textContent = 'Approve a sign-in?';
+      lead.textContent = 'Someone asked to sign in to ETVaultGuard with a passkey. Continue only if you started this just now: '
+        + 'type the code the ETVaultGuard app is showing.';
+      context.textContent = describe();
+      codeBox.hidden = false;
+    } else {
+      title.textContent = 'Sign in with a passkey';
+      lead.textContent = (details.username ? 'Signing in as "' + details.username + '". ' : '')
+        + 'Continue only if you started this just now. Press Continue, then use your passkey.';
+      context.textContent = describe();
+    }
     button.disabled = false;
     button.addEventListener('click', run);
   }

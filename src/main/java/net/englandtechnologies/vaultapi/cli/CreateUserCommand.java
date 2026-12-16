@@ -5,6 +5,7 @@ import net.englandtechnologies.vaultapi.auth.KdfProfileCache;
 import net.englandtechnologies.vaultapi.auth.KdfParams;
 import net.englandtechnologies.vaultapi.auth.ServerHasher;
 import net.englandtechnologies.vaultapi.auth.UserRepository;
+import net.englandtechnologies.vaultapi.config.LoginV2Settings;
 import net.englandtechnologies.vaultapi.auth.UsernameNormalizer;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.dao.DuplicateKeyException;
@@ -42,9 +43,11 @@ public class CreateUserCommand {
     private final ServerHasher hasher;
     private final SecureRandom random;
     private final Clock clock;
+    private final LoginV2Settings loginSettings;
 
     public CreateUserCommand(UserRepository users, KdfProfileCache kdfProfiles, ServerHasher hasher,
-                             SecureRandom random, Clock clock) {
+                             SecureRandom random, Clock clock, LoginV2Settings loginSettings) {
+        this.loginSettings = loginSettings;
         this.users = users;
         this.kdfProfiles = kdfProfiles;
         this.hasher = hasher;
@@ -75,6 +78,11 @@ public class CreateUserCommand {
         if (template == null) {
             template = "user";
         }
+        Boolean v2 = Scheme.choose(single(args, "scheme"), loginSettings);
+        if (v2 == null) {
+            System.err.println("--scheme must be v1 or v2.");
+            return 2;
+        }
 
         Console console = System.console();
         if (console == null || !console.isTerminal()) {
@@ -98,18 +106,24 @@ public class CreateUserCommand {
             byte[] salt = new byte[16];
             random.nextBytes(salt);
 
-            byte[] authKey = ClientKeyDerivation.deriveAuthKey(password, salt, kdf);
-            String authHash;
-            try {
-                authHash = hasher.hash(ClientKeyDerivation.encode(authKey));
-            } finally {
-                Arrays.fill(authKey, (byte) 0);
+            String authHash = null;
+            byte[] publicKey = null;
+            if (v2) {
+                // The account signs in with the v2 login from the start: only the public key is stored, no auth hash exists.
+                publicKey = ClientKeyDerivation.deriveSignPublicKey(password, salt, kdf);
+            } else {
+                byte[] authKey = ClientKeyDerivation.deriveAuthKey(password, salt, kdf);
+                try {
+                    authHash = hasher.hash(ClientKeyDerivation.encode(authKey));
+                } finally {
+                    Arrays.fill(authKey, (byte) 0);
+                }
             }
 
             String id = UUID.randomUUID().toString();
             LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MILLIS);
             try {
-                users.createUser(id, username, displayName, salt, kdf, authHash, template, now);
+                users.createUser(id, username, displayName, salt, kdf, authHash, publicKey, template, now);
             } catch (DuplicateKeyException e) {
                 System.err.println("That username already exists.");
                 return 1;
@@ -118,7 +132,8 @@ public class CreateUserCommand {
                 return 1;
             }
 
-            System.out.println("Created user " + username + " (id " + id + ") with template " + template + ".");
+            System.out.println("Created user " + username + " (id " + id + ") with template " + template + ", on the "
+                    + (v2 ? "v2" : "v1 (old)") + " login.");
             return 0;
         } finally {
             if (password != null) Arrays.fill(password, '\0');

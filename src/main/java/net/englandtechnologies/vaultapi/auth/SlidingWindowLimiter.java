@@ -65,6 +65,53 @@ public final class SlidingWindowLimiter {
     }
 
     /**
+     * @return true if the key has used up its allowance inside the window. Counts nothing, so asking is free.
+     */
+    public boolean isBlocked(String key) {
+        Window w = windows.get(key);
+        if (w == null) {
+            return false;
+        }
+        synchronized (w) {
+            evict(w, clockMillis.getAsLong());
+            return w.hits.size() >= limit;
+        }
+    }
+
+    /**
+     * Counts one event for the key, whatever the allowance (used for failures, which are counted after the fact).
+     * The window holds at most {@code limit} events, so a flood cannot grow it.
+     */
+    public void record(String key) {
+        if (windows.size() > MAX_KEYS) {
+            cleanup();
+        }
+        long now = clockMillis.getAsLong();
+        Window w = windows.computeIfAbsent(key, k -> new Window());
+        synchronized (w) {
+            evict(w, now);
+            if (w.hits.size() < limit) {
+                w.hits.addLast(now);
+            }
+        }
+    }
+
+    /**
+     * @return seconds until the oldest counted event leaves the window, at least 1
+     */
+    public long retryAfterSeconds(String key) {
+        Window w = windows.get(key);
+        if (w == null) {
+            return 1;
+        }
+        synchronized (w) {
+            long now = clockMillis.getAsLong();
+            evict(w, now);
+            return w.hits.isEmpty() ? 1 : Math.max(1, (w.hits.peekFirst() + windowMillis - now + 999) / 1000);
+        }
+    }
+
+    /**
      * Drops windows with no recent activity. Called periodically and when the map grows large.
      */
     public void cleanup() {

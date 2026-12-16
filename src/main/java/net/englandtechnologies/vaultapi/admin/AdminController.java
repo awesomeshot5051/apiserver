@@ -3,6 +3,9 @@ package net.englandtechnologies.vaultapi.admin;
 import jakarta.servlet.http.HttpServletRequest;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AccessResponse;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AccessUpdateRequest;
+import net.englandtechnologies.vaultapi.admin.AdminDtos.PermissionNameRequest;
+import net.englandtechnologies.vaultapi.admin.AdminDtos.TemplateAccessUpdateRequest;
+import net.englandtechnologies.vaultapi.admin.AdminDtos.TemplateNameRequest;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.AdminListResponse;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.ChangeUsernameRequest;
 import net.englandtechnologies.vaultapi.admin.AdminDtos.RegistrationModeRequest;
@@ -46,15 +49,33 @@ public class AdminController {
 
     private final AdminService service;
     private final ClientIpResolver clientIp;
+    private final net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings;
 
-    public AdminController(AdminService service, ClientIpResolver clientIp) {
+    public AdminController(AdminService service, ClientIpResolver clientIp,
+                           net.englandtechnologies.vaultapi.config.LoginV2Settings loginSettings) {
         this.service = service;
         this.clientIp = clientIp;
+        this.loginSettings = loginSettings;
+    }
+
+    /**
+     * The routes that carry a name in the address are deprecated: a name with a space (or any character outside {@code A-Za-z0-9-._~})
+     * needs percent-encoding there, and a request tied to an install key names its exact path. The replacements are the POST routes
+     * below, which take the name in the body. The old routes keep working until the old login is switched off
+     * ({@code vault.security.v1-login.enabled=false}), after which they answer 404.
+     */
+    private void deprecated(jakarta.servlet.http.HttpServletResponse response) {
+        if (!loginSettings.v1Login().enabled()) {
+            throw net.englandtechnologies.vaultapi.web.ApiException.notFound();
+        }
+        response.setHeader("Deprecation", "true");
     }
 
     @GetMapping("/admin/users")
-    public UserListResponse listUsers(@RequestHeader(value = AUTH, required = false) String a, HttpServletRequest r) {
-        return service.listUsers(a, clientIp.of(r));
+    public UserListResponse listUsers(@RequestHeader(value = AUTH, required = false) String a,
+                                      @org.springframework.web.bind.annotation.RequestParam(value = "authScheme", required = false) String authScheme,
+                                      HttpServletRequest r) {
+        return service.listUsers(a, authScheme, clientIp.of(r));
     }
 
     @PutMapping("/admin/users/{id}/mfa-requirement")
@@ -111,8 +132,15 @@ public class AdminController {
 
     @DeleteMapping("/admin/access/templates/{name}")
     public OkResponse deleteTemplate(@RequestHeader(value = AUTH, required = false) String a,
-                                     @PathVariable String name, HttpServletRequest r) {
+                                     @PathVariable String name, HttpServletRequest r, jakarta.servlet.http.HttpServletResponse out) {
+        deprecated(out);
         return service.deleteTemplate(a, name, clientIp.of(r));
+    }
+
+    @PostMapping("/admin/access/templates/delete")
+    public OkResponse deleteTemplateByName(@RequestHeader(value = AUTH, required = false) String a,
+                                           @RequestBody TemplateNameRequest body, HttpServletRequest r) {
+        return service.deleteTemplate(a, body == null ? null : body.name(), clientIp.of(r));
     }
 
     @PutMapping("/admin/access/users/{id}/templates")
@@ -123,15 +151,30 @@ public class AdminController {
 
     @GetMapping("/admin/access/templates/{name}")
     public AccessResponse templateAccess(@RequestHeader(value = AUTH, required = false) String a,
-                                         @PathVariable String name, HttpServletRequest r) {
+                                         @PathVariable String name, HttpServletRequest r, jakarta.servlet.http.HttpServletResponse out) {
+        deprecated(out);
         return service.templateAccess(a, name, clientIp.of(r));
+    }
+
+    @PostMapping("/admin/access/templates/get")
+    public AccessResponse templateAccessByName(@RequestHeader(value = AUTH, required = false) String a,
+                                               @RequestBody TemplateNameRequest body, HttpServletRequest r) {
+        return service.templateAccess(a, body == null ? null : body.name(), clientIp.of(r));
     }
 
     @PutMapping("/admin/access/templates/{name}")
     public OkResponse setTemplateAccess(@RequestHeader(value = AUTH, required = false) String a,
                                         @PathVariable String name, @RequestBody AccessUpdateRequest body,
-                                        HttpServletRequest r) {
+                                        HttpServletRequest r, jakarta.servlet.http.HttpServletResponse out) {
+        deprecated(out);
         return service.setTemplateAccess(a, name, body, clientIp.of(r));
+    }
+
+    @PostMapping("/admin/access/templates/update")
+    public OkResponse setTemplateAccessByName(@RequestHeader(value = AUTH, required = false) String a,
+                                              @RequestBody TemplateAccessUpdateRequest body, HttpServletRequest r) {
+        return service.setTemplateAccess(a, body == null ? null : body.name(),
+                body == null ? null : new AccessUpdateRequest(body.granted()), clientIp.of(r));
     }
 
     @GetMapping("/admin/access/users/{id}")
@@ -154,8 +197,15 @@ public class AdminController {
 
     @DeleteMapping("/admin/access/permissions/{action}")
     public OkResponse deletePermission(@RequestHeader(value = AUTH, required = false) String a,
-                                       @PathVariable String action, HttpServletRequest r) {
+                                       @PathVariable String action, HttpServletRequest r, jakarta.servlet.http.HttpServletResponse out) {
+        deprecated(out);
         return service.deletePermission(a, action, clientIp.of(r));
+    }
+
+    @PostMapping("/admin/access/permissions/delete")
+    public OkResponse deletePermissionByName(@RequestHeader(value = AUTH, required = false) String a,
+                                             @RequestBody PermissionNameRequest body, HttpServletRequest r) {
+        return service.deletePermission(a, body == null ? null : body.action(), clientIp.of(r));
     }
 
     @GetMapping("/system/policy")

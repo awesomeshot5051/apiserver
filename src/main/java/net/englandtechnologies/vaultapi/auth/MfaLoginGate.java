@@ -35,16 +35,17 @@ public class MfaLoginGate {
     }
 
     /**
+     * @param installId the install key the first factor was bound to, kept so the second step has to use the same one
      * @return a challenge if the account has a second factor, otherwise empty (sign in with the password alone)
      */
-    public Optional<MfaRequiredResponse> challengeFor(String userId, String ip, LocalDateTime now) {
+    public Optional<MfaRequiredResponse> challengeFor(String userId, String ip, String installId, LocalDateTime now) {
         if (!mfa.hasSecondFactor(userId)) {
             return Optional.empty();
         }
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        mfa.insertChallenge(SessionIssuer.sha256(token), userId, ip, now, now.plus(CHALLENGE_LIFETIME));
+        mfa.insertChallenge(SessionIssuer.sha256(token), userId, ip, installId, now, now.plus(CHALLENGE_LIFETIME));
         return Optional.of(new MfaRequiredResponse(true, true, token, (int) CHALLENGE_LIFETIME.toSeconds(), methods(userId)));
     }
 

@@ -1,7 +1,7 @@
 # API reference
 
-Protocol version: **v1** (paths start with `/v1`). Implemented by ETVaultGuard API server 3.1.0 and used by
-ETVaultGuard 10.0. The server implementation is authoritative; where this document and the server disagree, the
+Protocol version: **v1** (paths start with `/v1`) and the **v2 login** (paths start with `/v2`, section 12). Implemented by
+ETVaultGuard API server 3.2.0 and used by ETVaultGuard 12.1. The server implementation is authoritative; where this document and the server disagree, the
 document is wrong. The same text is kept in the ETVaultGuard client repository (`docs/API.md`).
 
 ## 1. Conventions
@@ -31,27 +31,37 @@ document is wrong. The same text is kept in the ETVaultGuard client repository (
 | `POST /v1/auth/mfa/passkey/poll` | MFA token | Ask whether the browser finished the passkey step |
 | `POST /v1/auth/passkey/start` | public | Start signing in with a passkey alone (10.8) |
 | `POST /v1/auth/passkey/poll` | poll token | Ask whether the browser finished |
+| `POST /v2/auth/begin` | public | Start the v2 login: a challenge and the account's Argon2 inputs (12.3) |
+| `POST /v2/auth/login` | public | Finish the v2 login with a signature (12.3) |
+| `POST /v2/auth/reauth/begin` | session | A challenge for proving the password again (12.4) |
+| `POST /v2/auth/upgrade/begin`, `POST /v2/auth/upgrade` | session | Move an account from the old login to v2 (12.5) |
+| `POST /v2/auth/register/begin`, `POST /v2/auth/register` | public | Create an account that signs in with v2 from the start (12.6) |
+| `POST /v2/users` | session, `users.create` | Create a user or an admin that signs in with v2 from the start (12.6) |
 | `POST /v1/auth/keepalive` | session | Extend the session and refresh `allowedActions` |
 | `POST /v1/auth/logout` | session | End the session |
 | `POST /v1/auth/change-password` | session | Change the caller's password (and, with a vault, its key slot, 11.3) |
 | `POST /v1/auth/change-username` | session | Rename the caller |
 | `GET /v1/kdf/defaults` | public | Argon2 parameters for new accounts |
 | `GET /v1/registration/status` | public | Registration mode and password policy |
-| `POST /v1/register` | public | Create an account for oneself, if registration is open |
-| `POST /v1/users` | session, `users.create` | Create a standard user or an admin |
+| `POST /v1/register` | public | Create an account for oneself, if registration is open (old login; refused when it is switched off, 12.2) |
+| `POST /v1/users` | session, `users.create` | Create a standard user or an admin (old login; refused when it is switched off, 12.2) |
 | `GET /v1/admin/users` | session, `users.manage` | List users |
 | `PATCH /v1/admin/users/{id}` | session | Change a user's role or status |
 | `DELETE /v1/admin/users/{id}` | session, `users.delete` | Delete a user |
 | `GET /v1/admin/access/templates` | session, `access.manage` | List permission sets |
 | `POST /v1/admin/access/templates` | SuperAdmin | Create a custom permission set |
-| `GET /v1/admin/access/templates/{name}` | session, `access.manage` | Read a set |
-| `PUT /v1/admin/access/templates/{name}` | session, `access.manage` (see 5.2) | Replace what a set grants |
-| `DELETE /v1/admin/access/templates/{name}` | SuperAdmin | Delete a custom set |
+| `POST /v1/admin/access/templates/get` | session, `access.manage` | Read a set; the name is in the body (5.2) |
+| `POST /v1/admin/access/templates/update` | session, `access.manage` (see 5.2) | Replace what a set grants; the name is in the body |
+| `POST /v1/admin/access/templates/delete` | SuperAdmin | Delete a custom set; the name is in the body |
+| `GET /v1/admin/access/templates/{name}` | session, `access.manage` | **Deprecated**: use `.../templates/get` |
+| `PUT /v1/admin/access/templates/{name}` | session, `access.manage` (see 5.2) | **Deprecated**: use `.../templates/update` |
+| `DELETE /v1/admin/access/templates/{name}` | SuperAdmin | **Deprecated**: use `.../templates/delete` |
 | `GET /v1/admin/access/users/{id}` | session, `access.manage` | Read a user's effective permissions |
 | `PUT /v1/admin/access/users/{id}` | session, `access.manage` | Set a user's permissions |
 | `PUT /v1/admin/access/users/{id}/templates` | session, `access.manage` | Set a user's custom sets |
 | `POST /v1/admin/access/permissions` | SuperAdmin | Create a custom permission |
-| `DELETE /v1/admin/access/permissions/{action}` | SuperAdmin | Delete a custom permission |
+| `POST /v1/admin/access/permissions/delete` | SuperAdmin | Delete a custom permission; the action is in the body |
+| `DELETE /v1/admin/access/permissions/{action}` | SuperAdmin | **Deprecated**: use `.../permissions/delete` |
 | `GET /v1/vault/slots` | session, `files.manage` | Read the caller's vault key slots (11.1, server 3.1.0) |
 | `PUT /v1/vault/slots` | session, `files.manage` | Replace the caller's vault key slots (11.2, server 3.1.0) |
 | `GET /v1/system/policy` | session | Read the password policy |
@@ -73,7 +83,7 @@ document is wrong. The same text is kept in the ETVaultGuard client repository (
 | `POST /v1/account/email/change` | session + password | Set or change the email address |
 | `POST /v1/account/email/send-code` | session | Mail a new verification code |
 | `POST /v1/account/email/verify` | session | Verify the address with the mailed code |
-| `GET /v1/web/passkey/{ceremonyId}` and `.../options`, `POST .../finish`, `GET /v1/web/passkey.js` | ceremony id | The web page a passkey step happens on (section 10.4) |
+| `GET /v1/web/passkey/{ceremonyId}` and `.../details`, `.../options`, `POST .../code`, `.../finish`, `.../confirm`, `GET /v1/web/passkey.js` | ceremony id | The web page a passkey step happens on (sections 10.4 and 10.8) |
 | `GET /v1/account/admins` | session | List admins a request can be sent to |
 | `POST /v1/account/deletion-request` | session | Ask admins to delete the caller's account |
 | `POST /v1/account/messages/take` | session | Return and mark read the caller's unread messages |
@@ -176,6 +186,10 @@ from the very first contact can still choose any setting at or above the floor.
 - Five wrong attempts within 15 minutes lock the account for 5 minutes, then 15, 30 and 60 minutes for each further lock. A
   locked account rejects even the correct key. A successful login clears the counters.
 
+This is the **old login (v1)**. Its key is the same at every login, so anything that sees one request can send it again. The v2 login
+(section 12) replaces it: the client signs a fresh challenge instead. The old login keeps working for every account until the operator
+turns it off (`vault.security.v1-login.enabled=false`, 12.2), and an account that has signed in with v2 is refused the old login.
+
 ### 3.4 Keepalive and logout
 
 `POST /v1/auth/keepalive` has no body and returns
@@ -222,6 +236,10 @@ The single SuperAdmin is not created through the API. It is created on the serve
 and the database permits only one.
 
 ### 4.2 Self-registration
+
+This section describes the old registration (`POST /v1/register`), which sends an auth key. Server 3.2.0 also offers a registration
+that creates an account on the v2 login from the start (12.6); current clients use it and fall back to this one only when the server
+answers `404` to the v2 challenge. With `vault.security.v1-login.enabled=false` this route and `POST /v1/users` answer `404 not_found`.
 
 Registration is off by default. The SuperAdmin selects a mode with `PUT /v1/system/registration`
 (`{"mode":"DISABLED|APPROVAL|OPEN"}`).
@@ -280,7 +298,8 @@ Every call needs a session and is checked on the server. Besides the named permi
 
 ### 5.1 Users
 
-- `GET /v1/admin/users` returns `{"users":[{"id","username","displayName","role","status","lastLoginAt"}]}`. `status` is
+- `GET /v1/admin/users` returns `{"users":[{"id","username","displayName","role","status","lastLoginAt","mfaRequired","mfaEnabled","authScheme"}]}`.
+  `authScheme` is `V1` (still on the old login), `V2_PENDING` or `V2` (12.5). `status` is
   `ACTIVE`, `DISABLED` or `PENDING`. `lastLoginAt` (epoch milliseconds) is present only with `users.view_last_login`. The
   SuperAdmin row is hidden from everyone else.
 - `PATCH /v1/admin/users/{id}` takes `{"role":"USER|ADMIN","status":"ACTIVE|DISABLED"}`, either field optional. Role changes
@@ -298,6 +317,14 @@ additions, minus personal removals.
 
 - `GET /v1/admin/access/templates` returns `{"ok":true,"templates":[{"name","assigned"}]}`: `user`, `admin`, then custom sets
   by name.
+- **Names are sent in the body.** A name with a space (a custom set may have one) needs percent-encoding in an address, and a request
+  tied to an install key (12.7) names its exact path, so the routes below take the name in a `POST` body instead:
+  `POST /v1/admin/access/templates/get` `{"name":"Read only"}`, `POST /v1/admin/access/templates/update`
+  `{"name":"Read only","granted":[...]}`, `POST /v1/admin/access/templates/delete` `{"name":"Read only"}` and
+  `POST /v1/admin/access/permissions/delete` `{"action":"reports.view"}`. They do what the routes with the name in the address do, with
+  the same rights and answers. The old routes (`GET`, `PUT` and `DELETE /v1/admin/access/templates/{name}`, `DELETE
+  /v1/admin/access/permissions/{action}`) are **deprecated**: they still work, answer `Deprecation: true`, and answer `404` once the old
+  login is switched off. The text below says `{name}` for either form.
 - `GET /v1/admin/access/templates/{name}` returns
   `{"ok":true,"name","attributes":[{"key","description","granted","fromTemplate","custom"}]}` for every boolean permission.
 - `PUT /v1/admin/access/templates/{name}` takes `{"granted":["can.x","can.y"]}`, the complete list of what the set grants. The
@@ -397,6 +424,9 @@ keepalive or 12 hours after login, whichever comes first. A token that is missin
 | 409 | `email_taken` | Another account uses that email address |
 | 409 | `template_exists` | A permission set with that name exists, or the name is reserved |
 | 409 | `permission_exists` | A permission with that name exists |
+| 401 | `invalid_dpop_proof` | The request's `DPoP` proof is wrong in some way; the answer says nothing more (12.7) |
+| 401 | `use_dpop_nonce` | The proof's nonce is missing or too old; the answer carries a fresh `DPoP-Nonce` (12.7) |
+| 403 | `binding_required` | The server accepts only sessions tied to an install key (12.8) |
 | 411, 413 | `length_required`, `payload_too_large` | Request size rules |
 | 415 | `unsupported_media_type` | Not JSON |
 | 429 | `rate_limited` | Too many requests; the `Retry-After` header gives seconds |
@@ -422,6 +452,11 @@ any password hashing.
 | Second step of sign-in, changing a factor or the email address | counted with login |
 | Passkey polling, the passkey web page, `account/security` | 120 per minute (with keepalive) |
 | A new email code | once a minute per account |
+| v2 challenge (`begin`) | 60 per minute per address, and 300 per minute in total |
+| v2 login, re-authentication, upgrade | counted with login |
+| v2 register | counted with the old registration (5 per hour per address, 30 per hour in total) |
+| Refused DPoP proofs | 30 per minute per address (`vault.limits.proof-failures-per-ip-per-minute`); then proofs from the address are skipped with `429` (12.7) |
+| Wrong approval codes of a passkey sign-in | 20 per minute per address (`vault.limits.passkey-code-failures-per-ip-per-minute`), and 5 per sign-in (10.8) |
 
 Account lockout: 5 failures in 15 minutes, then 5, 15, 30 and 60 minutes. Audit rows are kept for 30 days. The rate limiters
 are held in memory, so a restart clears them; account lockouts are stored in the database.
@@ -430,7 +465,10 @@ are held in memory, so a restart clears them; account lockouts are stored in the
 
 Protocol v1 is served by API server 3.0.0 and later (3.1.0 added the vault key slots) and used by ETVaultGuard 11.0 and later. Earlier servers and clients used a different
 protocol and database and are not compatible. A client that receives `404 not_found` for an endpoint it needs is talking to a
-server older than itself. The vault key slot endpoints (section 11) are new in server 3.1.0.
+server older than itself. The vault key slot endpoints (section 11) are new in server 3.1.0. The v2 login, session binding, v2
+registration, the approval code of a passkey sign-in and the body routes of 5.2 are new in server 3.2.0 and client 12.1; a 12.1
+client that gets `404` for `/v2/auth/begin` uses the old login, unless the account has signed in with v2 on that computer (then it
+refuses, 12.9). An older client works with a 3.2.0 server until the operator tightens the settings of 12.2.
 
 ## 10. Email, second factors and passkeys
 
@@ -463,7 +501,10 @@ body carries `"currentAuthKey"`, the key derived from the current password as fo
 `401 invalid_credentials` and counts as a failed login.
 
 - `GET /v1/account/security` returns `{"ok":true,"email":"..."|null,"emailVerified":false,"emailAvailable":true,"totpEnabled":false,
-  "recoveryCodesLeft":0,"passkeysAvailable":true,"passkeys":[{"id","name","createdAt","lastUsedAt"}]}`.
+  "recoveryCodesLeft":0,"passkeysAvailable":true,"passkeys":[{"id","name","createdAt","lastUsedAt"}],"mfaRequired":false,
+  "passkeyLogin":false,"passkeyLoginAllowed":false,"loginScheme":"V1"}`. `loginScheme` is `V1`, `V2_PENDING` or `V2`: how the account proves
+  its password. A client that signed in with a passkey alone has no other way to learn it, and needs it to choose between an auth key and
+  a v2 proof. A client only ever raises what it remembers from it, never lowers it.
 - `POST /v1/account/mfa/totp/begin` `{"currentAuthKey"}` returns `{"ok":true,"secret":"<base32>","uri":"otpauth://totp/..."}`. The
   secret does nothing yet. `400` if an authenticator app is already on.
 - `POST /v1/account/mfa/totp/confirm` `{"code"}` turns it on if the code is right (`400` if not) and returns
@@ -496,7 +537,8 @@ Password Manager, Windows Hello, a password manager's passkeys and security keys
 
 1. The client starts a ceremony (10.1 or 10.2) and opens the returned `https` address in the person's browser.
 2. The address is `https://<origin>/v1/web/passkey/<ceremonyId>`. It serves a fixed page and script (no inline script, a strict
-   Content Security Policy, `Referrer-Policy: no-referrer`) that fetch `GET .../options`, call `navigator.credentials`, and send the
+   Content Security Policy, `Referrer-Policy: no-referrer`) that fetch `GET .../details` (what was requested, when, from which coarse
+   network, for which account if known, 10.8), then `GET .../options`, call `navigator.credentials`, and send the
    result to `POST .../finish`. The server verifies it with the Yubico WebAuthn library (challenge, origin, relying party id,
    signature, signature counter) and ends the ceremony.
 3. The client polls until it is done.
@@ -545,14 +587,33 @@ Off by default. The SuperAdmin allows it (`passkeyLoginAllowed`), then each pers
 (10.6) and at least one passkey. From then on the account does not sign in with the password: a password attempt is the same
 `401 invalid_credentials` as any other refusal.
 
-1. `POST /v1/auth/passkey/start` (no body) returns `{"ok":true,"ceremonyId","url","pollToken","expiresInSeconds"}`. No username is
+1. `POST /v1/auth/passkey/start` (no body) returns `{"ok":true,"ceremonyId","url","pollToken","expiresInSeconds","userCode"}`. No username is
    sent, so nothing reveals which accounts exist: the browser lists the person's passkeys for the site and the one they pick says
    who they are. This needs a passkey the device can find without being told which (one saved on a phone, a computer or in a
    password manager; some basic security keys cannot).
-2. The client opens `url` in the browser (10.4). The server requires user verification (fingerprint, face, PIN), because the
-   passkey is the only thing standing in for the password.
-3. The client polls `POST /v1/auth/passkey/poll` `{"ceremonyId","pollToken"}`. The poll token is never in the browser's address, so
-   the browser cannot collect the session. The answer is `{"ok":true,"status":"PENDING"}` or a login response.
+2. The client opens `url` in the browser (10.4) and **shows `userCode`** to the person: eight characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`
+   (no `0`, `O`, `1`, `I` or `L`), shown as `ABCD-EFGH`. The approval page tells the person when the request was made and from which
+   coarse network, and asks them to continue only if they started it just now. The person **types the code in the browser**
+   (`POST /v1/web/passkey/{id}/code` `{"code":"ABCD-EFGH"}`, any case, spaces and hyphens ignored). Until it is right the page is given
+   nothing to sign: `GET .../options` and `POST .../finish` answer `400`. The code is single use, ends with the ceremony (five
+   minutes), and only an HMAC of it is stored. A wrong code, a ceremony that does not exist, one that has expired and one whose code
+   was already accepted all answer the same `400 bad_request`, so nothing is revealed by trying. Five wrong codes end the ceremony;
+   wrong codes are also limited per address (section 8, `429`).
+3. The server requires user verification (fingerprint, face, PIN), because the passkey is the only thing standing in for the password.
+   When the passkey is accepted the page learns which account it belongs to and shows it ("Approve this sign-in?"); the app is given
+   the session only after the person confirms (`POST /v1/web/passkey/{id}/confirm`). The approval step shows the network as an address
+   with its last part hidden (for IPv6 the first 48 bits), and shows nothing when the client address is the proxy's own (loopback, a
+   private range): it is the address `ClientIpResolver` resolved, which is the real one only if `vault.proxy` is configured (section 1).
+4. The client polls `POST /v1/auth/passkey/poll` `{"ceremonyId","pollToken"}`. The poll token is never in the browser's address, so
+   the browser cannot collect the session. The answer is `{"ok":true,"status":"PENDING"}` or a login response. A session made here is tied
+   to the install key of the poll request (12.7), if it carries a proof.
+
+**What this does not prevent.** An attacker can start a sign-in with their own key and send the person the link. The code stops the
+person from approving it by accident, and the page tells them what is being approved. But a person who is talked into typing the
+attacker's code and confirming gives the attacker a session for the person's account **bound to the attacker's key**, which is a
+working session. Nothing on the server can tell that the person did not start it. The poll token alone claims the sign-in, whatever key
+presents it. Passkey sign-in is therefore only as safe as the person's attention to what they are asked to approve. The sign-in after a
+password (10.1) is not exposed this way: the attacker would need the password, and the poll must present the key of the password step.
 
 It only works for an account that is active, not locked, has turned it on, and while the SuperAdmin allows it; a passkey of any
 other account is refused. The password still derives the key that will protect the person's data, so it stays and is still needed
@@ -575,7 +636,7 @@ A slot is opaque to the server. It checks sizes and shape, never contents, and i
 {"slotId":"<uuid>","type":"PASSWORD","slotVersion":1,"kdfFlags":0,"vaultKeyVersion":1,"wrapped":"<base64url, no padding>"}
 ```
 
-- `type` is `PASSWORD`, `RECOVERY` or `DEVICE`. Only `PASSWORD` is used so far.
+- `type` is `PASSWORD`, `RECOVERY` or `DEVICE`. `PASSWORD` and `RECOVERY` are used (the client makes a recovery slot with `PUT /v1/vault/slots`: the password slot unchanged and one `RECOVERY` slot); `DEVICE` is not.
 - `slotVersion` is 1 for now. The server accepts 1 to 255 and does not interpret it, so a later client can introduce a new wrapping
   scheme without a server change. `kdfFlags` is a number from 0 to 255 that the client defines (bit 0 will mean a device secret is
   part of the key derivation). The server stores it and does not interpret it either.
@@ -653,3 +714,152 @@ API will only hand out short-lived upload and download links, so file data will 
 are no file endpoints today (a request to `/v1/vault/files` is `404 not_found`), and clients must not assume any.
 
 Backups to a location the person owns are done by the client and do not involve the server.
+
+## 12. The v2 login and session binding
+
+Server 3.2.0 and client 12.1. Nothing here changes what sections 1 to 11 say for an account that is still on the old login. The design,
+and why, is in `docs/LOGIN_V2_PLAN.md` of the client repository; the formats are specified in `docs/CRYPTO.md` section 11.
+
+### 12.1 What it fixes, and what it does not
+
+The old login sends the same key at every login, so whoever sees one login request can replay it. The v2 login sends a **signature over a
+fresh challenge** instead; the server stores a public key, which is not a credential. Session binding ties a session to a key kept on
+the computer (the install key) so that a stolen token is useless without it. Neither changes how the vault is protected, and neither is
+end-to-end: the server (and a TLS-terminating proxy such as the Cloudflare tunnel) still sees every request.
+
+- The public key is stored in the clear. For an account with a vault the key slot is still an offline password verifier: whoever has the
+  database (or saw a slot upload) can guess passwords against it, so nothing here makes the database safe from guessing.
+- The install key is a file on the person's computer, unencrypted, readable by whoever can read that user's files. **A stolen key file is
+  a stolen binding.** It protects a stolen token, not malware running as the user.
+
+### 12.2 Settings (`server.yaml`, under `vault.security`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `server-id` | none | This server's name inside every signed login; usually its public host name. Without it (or without `public-origin`) every `/v2` endpoint answers `404`. Clients compare it with the host of their configured address. |
+| `public-origin` | none | The address clients use, `https://host[:port]`, nothing else. Every DPoP proof is compared with this plus the request path, never with the `Host` header. Without it binding is off. |
+| `login-v2.enabled` | `true` | `false` switches the v2 endpoints off whatever the other settings are. |
+| `login-v2.challenge-lifetime` | `60s` | How long a challenge can be used (5 seconds to 5 minutes). |
+| `login-v2.v1-hash-retention` | `14d` | How long after an account's first v2 login its old hash is kept (for rollback); the cleanup task then clears it. |
+| `v1-login.enabled` | `true` | `false` refuses the old login, every auth-key proof of the password, the old registration and `POST /v1/users`, for everyone. Accounts that are still on the old login can then not sign in. |
+| `session-binding.allow-unbound` | `true` | `false` refuses a sign-in without an install-key proof (`403 binding_required`) and ends use of existing unbound sessions. Needs `public-origin`. |
+| `session-binding.allow-unbound-sensitive` | `true` | `false` answers `403 binding_required` to sensitive requests (12.8) and to every request by an administrator from an unbound session. |
+| `vault.limits.proof-failures-per-ip-per-minute` | `30` | Section 8. |
+| `vault.limits.passkey-code-failures-per-ip-per-minute` | `20` | Section 8. |
+
+### 12.3 Signing in
+
+`POST /v2/auth/begin` `{"username":"Alice","schemes":["sig"]}` returns
+
+```json
+{"ok":true,"scheme":"sig","version":1,"serverId":"api.example.net","username":"alice","challenge":"<43 characters>",
+ "expiresInSeconds":60,"kdf":"argon2id","salt":"<22 characters>","iterations":3,"memoryKiB":65536,"parallelism":4,"kdfVersion":1}
+```
+
+The salt and cost are real for an account and a deterministic fake for a name that does not exist, as at prelogin. The challenge is 32
+random bytes, valid once, for that name, for the login purpose, and stored only as its SHA-256. The client derives the key
+(`CRYPTO.md` 11.1), checks that `serverId` is the host of the address it was configured with (and stops if not), checks the Argon2
+settings as it does at prelogin, signs the transcript (`CRYPTO.md` 11.2), and sends
+
+`POST /v2/auth/login` `{"username","challenge","signature"}` (base64url). The answer is the login response of 3.3 (a session, or
+`mfaRequired` and a second step, 10.1). The server rebuilds the transcript from what it knows, never from the body, uses the challenge
+up first, and verifies against the account's key. An unknown, disabled, pending, locked or passkey-only account, a challenge that is
+unknown, used, expired or for another name, and a wrong signature are all the same `401 invalid_credentials`, with the same work.
+A wrong signature counts toward the lockout; an unusable challenge, and a login for an account that has no v2 key yet, do not.
+
+### 12.4 Proving the password again
+
+An account on v2 does not send `currentAuthKey`; the server refuses it (uniform `401`). It sends `"reauth":{"challenge","signature"}`
+instead, where the challenge comes from `POST /v2/auth/reauth/begin` (session, no body; answer as 12.3) and the signature is over the
+`etvg-reauth-v2` transcript, whose install thumbprint field is the thumbprint of the key the session is bound to (or empty). A wrong proof
+counts as a failed login. `reauth` replaces `currentAuthKey` on: `POST /v1/auth/change-password`, `POST /v1/account/mfa/totp/begin`,
+`.../totp/disable`, `.../recovery-codes`, `.../passkeys/begin`, `.../passkeys/{id}/delete`, `.../passwordless`,
+`POST /v1/account/email/change`, `POST /v1/admin/switch-user` and `PUT /v1/vault/slots`. `POST /v1/auth/change-password` for a v2
+account carries `reauth`, `newPublicKey` (base64url) and `newKeySignature` (the new key's signature over the `etvg-register-v2`
+transcript for the same challenge, the new salt and the new cost) and no auth key.
+
+### 12.5 Moving an account from the old login to v2
+
+After a sign-in with the old login the client registers the account's key: `POST /v2/auth/upgrade/begin` (session) then
+`POST /v2/auth/upgrade` `{"currentAuthKey","publicKey","challenge","signature","mfa":{"method","code"}}`. The old proof is still
+required (a stolen session cannot register a key), the key signs the `etvg-register-v2` transcript (this proves it is held), and an
+account with an authenticator app must also give a fresh code (`mfa`, omitted otherwise). The answer is `{"ok":true,"scheme":"V2_PENDING"}`.
+
+The account then has three states, `auth_scheme` in the database:
+
+- `V1`: signs in with the old login.
+- `V2_PENDING`: has a key, and the old login **still works** until the first v2 sign-in. The client signs in with v2 right after the
+  upgrade so the account is not left here.
+- `V2`: set by the first successful v2 sign-in, or by the first right v2 proof of the password. The old login is refused. The old hash is kept for `v1-hash-retention` (14 days) so the
+  operator can roll back with `reset-login-scheme`, and is then cleared. Changing the password on a v2 account stores no new old hash and
+  **removes the rollback**: after it the command refuses.
+
+An account that signs in with a passkey alone never uses the password login, so the automatic upgrade at a password sign-in never
+runs for it. It is upgraded **from the passkey session instead**: the client reads `loginScheme` from `GET /v1/account/security`, and for
+an account still on `V1` asks the person for the password once and makes the same `POST /v2/auth/upgrade` request as above (the old proof
+of the password, the new key signing the transcript, a fresh code when the account has an authenticator app). It makes no v2 sign-in
+afterwards, because the server refuses both password logins for such an account, so the account stays `V2_PENDING` until the first **right
+v2 proof of the password** on a sensitive request (`reauth`, section 5): that proof shows the key works end to end, exactly as a first v2
+sign-in does, and makes the account `V2` (the retention period for the old hash starts then). The client offers the upgrade again at
+every passkey sign-in until it is done.
+
+### 12.6 Registering with v2
+
+`POST /v2/auth/register/begin` `{"username"}` (public) returns `{"ok":true,"scheme":"sig","version":1,"serverId","username","challenge",
+"expiresInSeconds"}` for any name, taken or not. `POST /v2/auth/register` takes the fields of 4.2 without `authKey` and with
+`publicKey`, `challenge` and `signature`: the client chose the salt and takes the cost from `GET /v1/kdf/defaults` (it must equal the
+server's defaults), and signs the `etvg-register-v2` transcript (server id, username, challenge, public key, install thumbprint, salt,
+cost). The account is stored as `V2`, with no old hash. The registration mode, the limits, the reserved names, the required email and
+its verification are those of 4.2. A challenge that is unknown, used, expired or for another name, and a signature that does not
+verify, are the same `401 invalid_credentials`; a malformed value is `400`. `POST /v2/users` does the same for a user with
+`users.create` and takes `role` and `status` as 4.1; the account must change its password at its first sign-in.
+
+The `create-user` and `create-superadmin` commands derive the key on the server host and create a `V2` account when the server serves
+v2 (`--scheme=v1` or `--scheme=v2` overrides), so an account they create can sign in after the old login is switched off.
+
+### 12.7 Session binding
+
+When `public-origin` is set, every response carries `DPoP-Nonce`. A client that has a key sends, with each request that carries a session
+token, and with each request that signs in:
+
+- `Authorization: DPoP <token>` (a bound session is refused under `Bearer`), and
+- `DPoP: <proof>`, a JWT (RFC 9449) with header exactly `{"typ":"dpop+jwt","alg":"EdDSA","jwk":{"kty":"OKP","crv":"Ed25519","x":...}}`
+  and claims `jti` (new every time), `htm`, `htu` (the configured origin plus the exact request path, no query), `iat` (within a minute of
+  the server's clock), `nonce` (from a recent `DPoP-Nonce`, valid five minutes), `ath` (base64url SHA-256 of the token; absent without a
+  token) and, when there is a body, `cdg` (base64url SHA-256 of the body), and
+- for a body, `Content-Digest: sha-256=:<standard base64>:` (RFC 9530), equal to `cdg`. A request without a body has neither.
+
+The proof is parsed strictly: three canonical base64url parts, at most 1024 characters, no other header or claim member, no repeated
+JSON key, UTF-8 only, a canonical Ed25519 point and signature. The thumbprint (RFC 7638) of the key is written to the session when it is
+made, and every later request must present a proof made with that key, once (`jti` is remembered for two minutes). Every refusal is
+`401 invalid_dpop_proof`, with no detail. A missing or stale nonce is `401 use_dpop_nonce` with a fresh `DPoP-Nonce`; the client retries
+once. A client whose clock is more than a minute off gets `invalid_dpop_proof`, and shows "check your system clock".
+
+An address that causes more than 30 refused proofs in a minute has its proofs skipped with `429` for the rest of the window; a refused
+proof costs about 0.4 ms of server time before any other limit applies, so this is a cheap guard, not a defence against a flood. A stale
+nonce is not counted. The limiter is per process.
+
+The replay memory is per process. After a **restart**, a captured request can be replayed for up to a minute. The nonce works across
+restarts and instances. The paths a client signs must need no percent-encoding; the server compares the raw path it received.
+
+The thumbprint of the proof on the login request is part of what the login signature covers, so something that strips or swaps the proof
+makes the signature fail. The second step of a sign-in (10.1) must present the same key as the first.
+
+### 12.8 Unbound sessions
+
+A session made without a proof is unbound and uses `Bearer`. By default it works as before. With `allow-unbound-sensitive=false` it gets
+`403 binding_required` for the sensitive requests: everything under `/v1/admin/` and `/v1/system/`, `change-password`,
+`change-username`, every non-`GET` request under `/v1/account/mfa/` and `/v1/account/email/`, `deletion-request`, `PUT /v1/vault/slots`
+and `/v2/auth/upgrade`, `/v2/auth/upgrade/begin`, `/v2/auth/reauth/begin`, and for every request of an account whose role is admin.
+With `allow-unbound=false` no session may be unbound: such a sign-in is refused, after the credentials are checked, with
+`403 binding_required`, and existing unbound sessions stop working. A session made by switching user is bound to the SuperAdmin's key.
+
+### 12.9 What a client does
+
+Client 12.1 asks for a v2 challenge first. If the server has no v2 (`404`) it uses the old login. If the signature is refused it tries the
+old login with the same derived key **only** for an account that has never signed in with v2 on that computer (a record of this is kept
+in `scheme-pins.json`); once it has, the old login is never used for it again unless the person resets it, and a server that then offers
+only the old login is refused. A record that cannot be read closes the old login for every account until the person resets it. After an
+old-login sign-in the client upgrades the account and signs in with v2 once. An account with an authenticator app is asked for a fresh
+code (at most three tries, then the upgrade is cancelled). The install key is created on first run; a damaged key file is replaced only
+after the person confirms, and sessions bound to the old key then stop working.

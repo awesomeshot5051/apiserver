@@ -253,12 +253,20 @@ class PolicyIT extends IntegrationTest {
         MvcResult start = api.post("/v1/auth/passkey/start", null, null);
         assertEquals(200, api.status(start), api.text(start));
         String id = api.body(start).path("ceremonyId").asString();
+        // The approver types the code the app shows before the browser is given anything to sign.
+        assertEquals(200, api.status(api.post("/v1/web/passkey/" + id + "/code", null,
+                "{\"code\":\"" + api.body(start).path("userCode").asString() + "\"}")));
         JsonNode options = api.body(api.get("/v1/web/passkey/" + id + "/options", null));
         assertEquals("LOGIN", options.path("purpose").asString());
         JsonNode pk = options.path("options").path("publicKey");
         assertTrue(pk.path("allowCredentials").isMissingNode() || pk.path("allowCredentials").size() == 0, "no username, so no list");
         assertEquals("required", pk.path("userVerification").asString());
         return new String[]{id, api.body(start).path("pollToken").asString(), pk.path("challenge").asString()};
+    }
+
+    /** The approver sees the account and confirms: only then does the app's poll return the session. */
+    private void confirm(String[] c) {
+        assertEquals(200, api.status(api.post("/v1/web/passkey/" + c[0] + "/confirm", null, null)));
     }
 
     private MvcResult pollPasswordless(String[] c) {
@@ -311,6 +319,8 @@ class PolicyIT extends IntegrationTest {
         MvcResult finish = api.post("/v1/web/passkey/" + c[0] + "/finish", null, passkey.assertion(c[2]));
         assertEquals(200, api.status(finish), api.text(finish));
         assertFalse(api.text(finish).contains("token"));
+        assertEquals("PENDING", api.body(pollPasswordless(c)).path("status").asString(), "accepted, but not yet confirmed by the approver");
+        confirm(c);
 
         MvcResult done = pollPasswordless(c);
         assertEquals(200, api.status(done), api.text(done));
@@ -325,6 +335,7 @@ class PolicyIT extends IntegrationTest {
         SoftPasskey passkey = passwordlessBob();
         String[] c = startPasswordless();
         api.post("/v1/web/passkey/" + c[0] + "/finish", null, passkey.assertion(c[2]));
+        confirm(c);
         // The ceremony id is in the browser's address; the poll token is not.
         MvcResult guess = api.post("/v1/auth/passkey/poll", null, "{\"ceremonyId\":\"" + c[0] + "\",\"pollToken\":\"" + "A".repeat(43) + "\"}");
         assertEquals(401, api.status(guess));
@@ -399,6 +410,7 @@ class PolicyIT extends IntegrationTest {
         SoftPasskey passkey = passwordlessBob();
         String[] c = startPasswordless();
         api.post("/v1/web/passkey/" + c[0] + "/finish", null, passkey.assertion(c[2]));
+        confirm(c);
         String bob = api.body(pollPasswordless(c)).path("token").asString();
         String passkeyId = api.body(api.get("/v1/account/security", bob)).path("passkeys").get(0).path("id").asString();
         assertEquals(200, api.status(api.post("/v1/account/mfa/passkeys/" + passkeyId + "/delete", bob, reauth("bob"))));
@@ -411,6 +423,7 @@ class PolicyIT extends IntegrationTest {
         SoftPasskey passkey = passwordlessBob();
         String[] c = startPasswordless();
         api.post("/v1/web/passkey/" + c[0] + "/finish", null, passkey.assertion(c[2]));
+        confirm(c);
         String bob = api.body(pollPasswordless(c)).path("token").asString();
         assertEquals(200, api.status(api.post("/v1/account/mfa/passwordless", bob, "{\"currentAuthKey\":\"" + key("bob") + "\",\"enabled\":false}")));
         assertTrue(api.login("bob").path("mfaRequired").asBoolean(), "the password works again, with the passkey as the second step");

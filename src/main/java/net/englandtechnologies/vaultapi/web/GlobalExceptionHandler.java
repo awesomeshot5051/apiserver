@@ -32,6 +32,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (e.status() == HttpStatus.UNAUTHORIZED && "invalid_session".equals(e.code())) {
             response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         }
+        if (e.status() == HttpStatus.UNAUTHORIZED && "invalid_dpop_proof".equals(e.code())) {
+            response.header(HttpHeaders.WWW_AUTHENTICATE, "DPoP error=\"invalid_dpop_proof\", algs=\"EdDSA\"");
+        }
         return response.body(ErrorBody.of(e.code()));
     }
 

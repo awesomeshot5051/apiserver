@@ -3,6 +3,11 @@
 vault:
   maintenance:
     enabled: false
+  security:
+    # The name inside every signed v2 login (docs/LOGIN_V2_PLAN.md). Without one the /v2 endpoints answer 404.
+    server-id: etvg.test
+    # The address every DPoP proof must name (never taken from a request header). Without it the /v2 endpoints answer 404.
+    public-origin: https://etvg.test
   # Cheap Argon2 so the tests are fast. The unit tests prove the real parameters give the contract's keys.
   kdf:
     iterations: 1
@@ -21,3 +26,5 @@ vault:
     health-per-ip-per-minute: 100000
     register-per-ip-per-hour: 100000
     register-global-per-hour: 100000
+    proof-failures-per-ip-per-minute: 100000
+    passkey-code-failures-per-ip-per-minute: 100000

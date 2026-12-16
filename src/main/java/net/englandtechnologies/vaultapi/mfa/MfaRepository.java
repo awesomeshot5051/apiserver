@@ -162,19 +162,26 @@ public class MfaRepository {
 
     // ------------------------------------------------------------------ challenge between the two sign-in steps
 
-    public record Challenge(String userId, int attempts) {
+    /**
+     * @param installId the thumbprint of the install key the first step was bound to, or null if it was not bound
+     */
+    public record Challenge(String userId, int attempts, String installId) {
     }
 
-    public void insertChallenge(byte[] tokenHash, String userId, String ip, LocalDateTime now, LocalDateTime expiresAt) {
-        jdbc.sql("INSERT INTO mfa_challenges (token_hash, user_id, source_ip, attempts, created_at, expires_at) "
-                        + "VALUES (?, ?, ?, 0, ?, ?)")
-                .param(tokenHash).param(userId).param(ip).param(now).param(expiresAt).update();
+    public void insertChallenge(byte[] tokenHash, String userId, String ip, String installId, LocalDateTime now,
+                                LocalDateTime expiresAt) {
+        jdbc.sql("INSERT INTO mfa_challenges (token_hash, user_id, source_ip, install_id, attempts, created_at, expires_at) "
+                        + "VALUES (?, ?, ?, ?, 0, ?, ?)")
+                .param(tokenHash).param(userId).param(ip)
+                .param(installId == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARCHAR, null) : installId)
+                .param(now).param(expiresAt).update();
     }
 
     public Optional<Challenge> findChallenge(byte[] tokenHash, LocalDateTime now) {
-        return jdbc.sql("SELECT user_id, attempts FROM mfa_challenges WHERE token_hash = ? AND expires_at > ?")
+        return jdbc.sql("SELECT user_id, attempts, install_id FROM mfa_challenges WHERE token_hash = ? AND expires_at > ?")
                 .param(tokenHash).param(now)
-                .query((rs, n) -> new Challenge(rs.getString("user_id"), rs.getInt("attempts"))).optional();
+                .query((rs, n) -> new Challenge(rs.getString("user_id"), rs.getInt("attempts"), rs.getString("install_id")))
+                .optional();
     }
 
     /**
@@ -192,8 +199,16 @@ public class MfaRepository {
 
     // ------------------------------------------------------------------ passkey ceremonies
 
+    /**
+     * @param userCodeHash  keyed hash of the approval code of a passwordless sign-in, null for the other kinds
+     * @param codeAttempts  wrong approval codes tried so far
+     * @param codeVerified  true once the right code was typed
+     * @param requestIp     the client address the request came from (as the server resolved it), or null
+     * @param createdAt     when the request was made
+     */
     public record Ceremony(String purpose, String userId, byte[] challengeHash, String requestJson, String passkeyName,
-                           String status, String passkeyId) {
+                           String status, String passkeyId, byte[] userCodeHash, int codeAttempts, boolean codeVerified,
+                           String requestIp, LocalDateTime createdAt) {
     }
 
     public void insertCeremony(byte[] idHash, String purpose, String userId, byte[] challengeHash, String requestJson,
@@ -208,13 +223,66 @@ public class MfaRepository {
                 .param(now).param(expiresAt).update();
     }
 
+    /**
+     * A sign-in with a passkey alone: like {@link #insertCeremony} and with the keyed hash of the approval code and the address the
+     * request came from.
+     */
+    public void insertPasswordlessCeremony(byte[] idHash, byte[] pollTokenHash, byte[] userCodeHash, String requestIp, String requestJson,
+                                           LocalDateTime now, LocalDateTime expiresAt) {
+        jdbc.sql("INSERT INTO webauthn_ceremonies (id_hash, purpose, user_id, challenge_hash, user_code_hash, request_ip, request_json, "
+                        + "status, created_at, expires_at) VALUES (?, 'PASSKEY_LOGIN', NULL, ?, ?, ?, ?, 'PENDING', ?, ?)")
+                .param(idHash).param(pollTokenHash).param(userCodeHash).param(requestIp).param(requestJson)
+                .param(now).param(expiresAt).update();
+    }
+
+    /** Remembers where a second-step ceremony was requested from, for the approval page. */
+    public void setCeremonyRequestIp(byte[] idHash, String requestIp) {
+        jdbc.sql("UPDATE webauthn_ceremonies SET request_ip = ? WHERE id_hash = ?").param(requestIp).param(idHash).update();
+    }
+
     public Optional<Ceremony> findCeremony(byte[] idHash, LocalDateTime now) {
-        return jdbc.sql("SELECT purpose, user_id, challenge_hash, request_json, passkey_name, status, passkey_id "
+        return jdbc.sql("SELECT purpose, user_id, challenge_hash, request_json, passkey_name, status, passkey_id, user_code_hash, "
+                        + "code_attempts, code_verified, request_ip, created_at "
                         + "FROM webauthn_ceremonies WHERE id_hash = ? AND expires_at > ?")
                 .param(idHash).param(now)
                 .query((rs, n) -> new Ceremony(rs.getString("purpose"), rs.getString("user_id"),
                         rs.getBytes("challenge_hash"), rs.getString("request_json"), rs.getString("passkey_name"),
-                        rs.getString("status"), rs.getString("passkey_id"))).optional();
+                        rs.getString("status"), rs.getString("passkey_id"), rs.getBytes("user_code_hash"),
+                        rs.getInt("code_attempts"), rs.getBoolean("code_verified"), rs.getString("request_ip"),
+                        rs.getTimestamp("created_at").toLocalDateTime())).optional();
+    }
+
+    /**
+     * Uses up one try at the approval code of a waiting passwordless ceremony.
+     *
+     * @return the number of tries used including this one, or -1 if the ceremony is not waiting, has no code, or has no tries left
+     */
+    public int claimCodeAttempt(byte[] idHash, int maxAttempts) {
+        int changed = jdbc.sql("UPDATE webauthn_ceremonies SET code_attempts = code_attempts + 1 WHERE id_hash = ? AND status = 'PENDING' "
+                        + "AND purpose = 'PASSKEY_LOGIN' AND user_code_hash IS NOT NULL AND code_verified = 0 AND code_attempts < ?")
+                .param(idHash).param(maxAttempts).update();
+        if (changed != 1) {
+            return -1;
+        }
+        return jdbc.sql("SELECT code_attempts FROM webauthn_ceremonies WHERE id_hash = ?").param(idHash).query(Integer.class).single();
+    }
+
+    /** Marks the right code as typed. True only once: a second call finds it already used. */
+    public boolean markCodeVerified(byte[] idHash) {
+        return jdbc.sql("UPDATE webauthn_ceremonies SET code_verified = 1 WHERE id_hash = ? AND status = 'PENDING' AND code_verified = 0")
+                .param(idHash).update() == 1;
+    }
+
+    /** CONFIRM to DONE (or FAILED): the approver confirmed (or the ceremony is over). True only from CONFIRM. */
+    public boolean completeConfirmedCeremony(byte[] idHash, String status) {
+        return jdbc.sql("UPDATE webauthn_ceremonies SET status = ? WHERE id_hash = ? AND status = 'CONFIRM'")
+                .param(status).param(idHash).update() == 1;
+    }
+
+    /** Ends a ceremony whatever state it is in (too many wrong codes). */
+    public void failCeremony(byte[] idHash) {
+        jdbc.sql("UPDATE webauthn_ceremonies SET status = 'FAILED' WHERE id_hash = ? AND status IN ('PENDING','CONFIRM')")
+                .param(idHash).update();
     }
 
     /**

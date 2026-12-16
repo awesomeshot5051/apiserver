@@ -31,7 +31,11 @@ public final class AccountDtos {
     }
 
     /**
-     * @param currentAuthKey auth key derived from the current password with the account's current salt
+     * @param currentAuthKey auth key derived from the current password with the account's current salt (an account on v1)
+     * @param reauth         the v2 proof of the current password (an account on v2, which sends this instead of the two auth keys)
+     * @param newPublicKey   the Ed25519 key derived from the new password and the new salt (an account on v2), base64url, 32 bytes
+     * @param newKeySignature the new key's signature over the {@code etvg-register-v2} transcript, which holds the challenge of
+     *                       {@code reauth}, the new salt and the new cost (an account on v2), base64url, 64 bytes
      * @param salt           new random salt chosen by the client
      * @param newAuthKey     auth key derived from the new password with the new salt and the server's defaults
      * @param expectedRevision the revision of the vault key slots the client read. Required when the account has a
@@ -41,7 +45,9 @@ public final class AccountDtos {
      */
     public record ChangePasswordRequest(String currentAuthKey, String salt, int iterations, int memoryKiB,
                                         int parallelism, int version, String newAuthKey, Integer expectedRevision,
-                                        net.englandtechnologies.vaultapi.vault.VaultDtos.SlotDto vaultSlot) {
+                                        net.englandtechnologies.vaultapi.vault.VaultDtos.SlotDto vaultSlot,
+                                        net.englandtechnologies.vaultapi.auth.ReauthProof reauth, String newPublicKey,
+                                        String newKeySignature) {
     }
 
     /**

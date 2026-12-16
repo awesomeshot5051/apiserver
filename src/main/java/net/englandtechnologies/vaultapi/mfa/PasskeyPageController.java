@@ -74,13 +74,55 @@ public class PasskeyPageController {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(passkeys.optionsFor(id, now()));
     }
 
+    @GetMapping(value = "/passkey/{id}/details", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<PasskeyService.ApprovalDetails> details(@PathVariable("id") String id, HttpServletRequest request) {
+        throttle(request);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(passkeys.details(id, now()));
+    }
+
+    /** The approver types the code the app shows. Needed before a passkey sign-in alone gives out its options. */
+    @PostMapping(value = "/passkey/{id}/code", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> code(@PathVariable("id") String id, @RequestBody CodeRequest body, HttpServletRequest request) {
+        throttle(request);
+        passkeys.verifyCode(id, body == null ? null : body.code(), RateLimiters.limiterKey(clientIp.of(request)), now());
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body("{\"ok\":true}");
+    }
+
+    public record CodeRequest(String code) {
+    }
+
     @PostMapping(value = "/passkey/{id}/finish", consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> finish(@PathVariable("id") String id, @RequestBody String credential,
                                          HttpServletRequest request) {
         throttle(request);
-        passkeys.finish(id, credential, now());
+        PasskeyService.FinishResult result = passkeys.finish(id, credential, now());
+        String body = result.confirm()
+                ? "{\"ok\":true,\"confirm\":true,\"username\":\"" + jsonText(result.username()) + "\"}"
+                : "{\"ok\":true}";
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+    }
+
+    /** The approver has seen which account it is and confirms: only now does the app's poll return the session. */
+    @PostMapping(value = "/passkey/{id}/confirm", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> confirm(@PathVariable("id") String id, HttpServletRequest request) {
+        throttle(request);
+        passkeys.confirm(id, now());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body("{\"ok\":true}");
+    }
+
+    private static String jsonText(String text) {
+        StringBuilder out = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            if (c == '"' || c == '\\') {
+                out.append('\\').append(c);
+            } else if (c < 0x20) {
+                out.append(String.format("\\u%04x", (int) c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     private void throttle(HttpServletRequest request) {

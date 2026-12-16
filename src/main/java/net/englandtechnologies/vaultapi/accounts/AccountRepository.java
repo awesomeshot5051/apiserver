@@ -87,13 +87,24 @@ public class AccountRepository {
                 .param(templateName).query(Integer.class).optional()
                 .orElseThrow(() -> new IllegalStateException("Template missing: " + templateName));
         try {
+            boolean v2 = a.sigPublicKey() != null;
+            if (v2 == (a.authHash() != null)) {
+                throw new IllegalArgumentException("An account has either an auth hash (old login) or a public key (v2 login), never both and never neither.");
+            }
+            // A v2 account is V2 from the start: it was created with a key that proved it was held, so there is no pending step
+            // and there never was a v1 hash.
             jdbc.sql("INSERT INTO users (id, username, display_name, kdf_salt, kdf_version, kdf_iterations, "
-                            + "kdf_memory_kib, kdf_parallelism, auth_hash, status, must_change_password, "
-                            + "failed_attempts, lockout_count, password_changed_at, created_at, updated_at, email) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)")
+                            + "kdf_memory_kib, kdf_parallelism, auth_hash, auth_scheme, sig_public_key, v2_upgraded_at, status, "
+                            + "must_change_password, failed_attempts, lockout_count, password_changed_at, created_at, updated_at, email) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)")
                     .param(a.id()).param(a.username()).param(a.displayName()).param(a.salt())
                     .param(a.kdf().version()).param(a.kdf().iterations()).param(a.kdf().memoryKib())
-                    .param(a.kdf().parallelism()).param(a.authHash()).param(a.status()).param(a.mustChangePassword())
+                    .param(a.kdf().parallelism())
+                    .param(a.authHash() == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARCHAR, null) : a.authHash())
+                    .param(v2 ? "V2" : "V1")
+                    .param(v2 ? a.sigPublicKey() : new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARBINARY, null))
+                    .param(v2 ? now : new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.TIMESTAMP, null))
+                    .param(a.status()).param(a.mustChangePassword())
                     .param(now).param(now).param(now)
                     .param(a.email() == null ? new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.VARCHAR, null) : a.email())
                     .update();
@@ -118,13 +129,30 @@ public class AccountRepository {
      * @param email    normalized address, or null
      */
     public record NewAccount(String id, String username, String displayName, byte[] salt, KdfParams kdf,
-                             String authHash, String status, boolean mustChangePassword, String email) {
+                             String authHash, String status, boolean mustChangePassword, String email, byte[] sigPublicKey) {
         /**
-         * An account without an email address.
+         * An account on the old login, with an email address or none.
+         */
+        public NewAccount(String id, String username, String displayName, byte[] salt, KdfParams kdf,
+                          String authHash, String status, boolean mustChangePassword, String email) {
+            this(id, username, displayName, salt, kdf, authHash, status, mustChangePassword, email, null);
+        }
+
+        /**
+         * An account on the old login without an email address.
          */
         public NewAccount(String id, String username, String displayName, byte[] salt, KdfParams kdf,
                           String authHash, String status, boolean mustChangePassword) {
-            this(id, username, displayName, salt, kdf, authHash, status, mustChangePassword, null);
+            this(id, username, displayName, salt, kdf, authHash, status, mustChangePassword, null, null);
+        }
+
+        /**
+         * An account that signs in with the v2 login from the start: no auth hash anywhere, only the public key. {@code sigPublicKey}
+         * non-null means scheme V2.
+         */
+        public static NewAccount v2(String id, String username, String displayName, byte[] salt, KdfParams kdf, byte[] sigPublicKey,
+                                    String status, boolean mustChangePassword, String email) {
+            return new NewAccount(id, username, displayName, salt, kdf, null, status, mustChangePassword, email, sigPublicKey);
         }
     }
 }

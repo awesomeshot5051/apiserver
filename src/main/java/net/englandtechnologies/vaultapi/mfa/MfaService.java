@@ -20,6 +20,7 @@ import net.englandtechnologies.vaultapi.mfa.MfaDtos.PasskeyInfo;
 import net.englandtechnologies.vaultapi.mfa.MfaDtos.RecoveryCodesResponse;
 import net.englandtechnologies.vaultapi.mfa.MfaDtos.SecurityStatusResponse;
 import net.englandtechnologies.vaultapi.mfa.MfaDtos.TotpBeginResponse;
+import net.englandtechnologies.vaultapi.sessionBinding.BindingPolicy;
 import net.englandtechnologies.vaultapi.web.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,12 +79,14 @@ public class MfaService {
     private final TransactionTemplate tx;
     private final SecureRandom random;
     private final Clock clock;
+    private final BindingPolicy binding;
 
     public MfaService(MfaRepository mfa, AuthService auth, SessionIssuer issuer, Reauthenticator reauth, UserRepository users,
                       LoginAttemptRepository attempts, ServerSecrets secrets, SecretBox box,
                       PasskeyService passkeys, EmailSender email, RateLimiters limiters,
                       MfaPolicy mfaPolicy, SystemSettingsRepository settings,
-                      TransactionTemplate tx, SecureRandom random, Clock clock) {
+                      TransactionTemplate tx, SecureRandom random, Clock clock, BindingPolicy binding) {
+        this.binding = binding;
         this.mfaPolicy = mfaPolicy;
         this.settings = settings;
         this.mfa = mfa;
@@ -115,6 +118,7 @@ public class MfaService {
         String ip = ClientAddress.forStorage(remoteAddress);
         LocalDateTime now = now();
         Pending pending = pending(mfaToken, now);
+        String installId = binding.installIdForSecondStep(pending.installId());
 
         boolean ok;
         switch (method) {
@@ -127,7 +131,7 @@ public class MfaService {
             throw ApiException.invalidCredentials();
         }
         mfa.deleteChallenge(pending.tokenHash());
-        return issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, now);
+        return issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, installId, now);
     }
 
     /**
@@ -140,7 +144,7 @@ public class MfaService {
         if (!passkeys.available() || mfa.passkeyCount(pending.user().id()) == 0) {
             throw ApiException.badRequest();
         }
-        return passkeys.beginLogin(pending.user(), pending.tokenHash(), now);
+        return passkeys.beginLogin(pending.user(), pending.tokenHash(), ClientAddress.forStorage(remoteAddress), now);
     }
 
     /**
@@ -153,6 +157,7 @@ public class MfaService {
         String ip = ClientAddress.forStorage(remoteAddress);
         LocalDateTime now = now();
         Pending pending = pending(mfaToken, now);
+        String installId = binding.installIdForSecondStep(pending.installId());
         PasskeyService.LoginPoll poll = passkeys.pollLogin(ceremonyId, pending.tokenHash(), now);
         return switch (poll) {
             case PENDING -> new MfaDtos.PendingResponse(true, "PENDING");
@@ -162,12 +167,12 @@ public class MfaService {
             }
             case DONE -> {
                 mfa.deleteChallenge(pending.tokenHash());
-                yield issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, now);
+                yield issuer.issue(pending.user(), ip, secrets.usernameHash(pending.user().username()), null, installId, now);
             }
         };
     }
 
-    private record Pending(UserRow user, byte[] tokenHash) {
+    private record Pending(UserRow user, byte[] tokenHash, String installId) {
     }
 
     /**
@@ -182,7 +187,7 @@ public class MfaService {
             mfa.deleteChallenge(tokenHash);
             throw ApiException.invalidCredentials();
         }
-        return new Pending(user, tokenHash);
+        return new Pending(user, tokenHash, challenge.installId());
     }
 
     private void failSecondStep(Pending pending, String ip, LocalDateTime now) {
@@ -195,6 +200,31 @@ public class MfaService {
             mfa.deleteChallenge(pending.tokenHash());
         }
         log.info("Failed second factor for {} from {}", pending.user().username(), ip);
+    }
+
+    /**
+     * @return true if the account has an authenticator app that is turned on, so a sensitive change that asks for a second factor
+     * again can be answered with a typed code (an account with only passkeys cannot type one: its session already came through one)
+     */
+    public boolean hasAuthenticatorApp(String userId) {
+        return mfa.findTotp(userId).filter(MfaRepository.TotpRow::confirmed).isPresent();
+    }
+
+    /**
+     * Checks a code typed by a person who is already signed in, and uses it up (an authenticator step is accepted once, a recovery
+     * code works once). It records nothing about failures: the caller decides what a wrong code costs.
+     *
+     * @param method {@code totp} or {@code recovery}; anything else is wrong
+     */
+    public boolean checkTypedCode(String userId, String method, String code, LocalDateTime now) {
+        if (method == null || code == null || code.length() > 64) {
+            return false;
+        }
+        return switch (method) {
+            case "totp" -> checkTotp(userId, code, now);
+            case "recovery" -> checkRecovery(userId, code, now);
+            default -> false;
+        };
     }
 
     private boolean checkTotp(String userId, String code, LocalDateTime now) {
@@ -225,7 +255,7 @@ public class MfaService {
         return new SecurityStatusResponse(true, contact.email(), contact.verified(), email.available(),
                 mfa.findTotp(a.userId()).filter(MfaRepository.TotpRow::confirmed).isPresent(),
                 mfa.unusedRecoveryCodes(a.userId()), passkeys.available(), keys, mfaPolicy.requiredFor(a.user()),
-                a.user().passkeyLogin(), passkeys.available() && settings.passkeyLoginAllowed());
+                a.user().passkeyLogin(), passkeys.available() && settings.passkeyLoginAllowed(), a.user().authScheme().name());
     }
 
     /**
@@ -234,7 +264,7 @@ public class MfaService {
      */
     public TotpBeginResponse beginTotp(String authorization, MfaDtos.ReauthRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         if (mfa.findTotp(a.userId()).filter(MfaRepository.TotpRow::confirmed).isPresent()) {
             throw ApiException.badRequest(); // turn it off first
         }
@@ -274,7 +304,7 @@ public class MfaService {
 
     public OkResponse disableTotp(String authorization, MfaDtos.ReauthRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         if (mfaPolicy.requiredFor(a.user()) && mfa.passkeyCount(a.userId()) == 0) {
             throw ApiException.forbidden(); // a required second factor cannot be removed
         }
@@ -289,7 +319,7 @@ public class MfaService {
      */
     public RecoveryCodesResponse newRecoveryCodes(String authorization, MfaDtos.ReauthRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         if (!mfa.hasSecondFactor(a.userId())) {
             throw ApiException.badRequest(); // recovery codes only mean something next to a factor
         }
@@ -303,7 +333,7 @@ public class MfaService {
         if (body == null) {
             throw ApiException.badRequest();
         }
-        reauthenticate(a, body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body.currentAuthKey(), body.reauth(), remoteAddress);
         if (!passkeys.available()) {
             throw ApiException.unavailable();
         }
@@ -336,7 +366,7 @@ public class MfaService {
 
     public OkResponse deletePasskey(String authorization, String passkeyId, MfaDtos.PasskeyDeleteRequest body, String remoteAddress) {
         Account a = account(authorization, remoteAddress, true);
-        reauthenticate(a, body == null ? null : body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body == null ? null : body.currentAuthKey(), body == null ? null : body.reauth(), remoteAddress);
         boolean otherFactor = mfa.passkeyCount(a.userId()) > 1
                 || mfa.findTotp(a.userId()).filter(MfaRepository.TotpRow::confirmed).isPresent();
         if (mfaPolicy.requiredFor(a.user()) && !otherFactor) {
@@ -360,7 +390,7 @@ public class MfaService {
         if (!passkeys.available() || !settings.passkeyLoginAllowed()) {
             throw ApiException.unavailable();
         }
-        return passkeys.beginPasswordless(now());
+        return passkeys.beginPasswordless(ClientAddress.forStorage(remoteAddress), now());
     }
 
     /**
@@ -370,6 +400,7 @@ public class MfaService {
         throttle(limiters.keepalivePerIp.tryAcquire(RateLimiters.limiterKey(remoteAddress)));
         String ip = ClientAddress.forStorage(remoteAddress);
         LocalDateTime now = now();
+        String installId = binding.installIdForNewSession();
         PasskeyService.PasswordlessPoll poll = passkeys.pollPasswordless(ceremonyId, pollToken, now);
         return switch (poll.status()) {
             case PENDING -> new MfaDtos.PendingResponse(true, "PENDING");
@@ -379,7 +410,7 @@ public class MfaService {
                 if (!passkeys.passwordlessEligible(user, now)) {
                     throw ApiException.invalidCredentials();
                 }
-                yield issuer.issue(user, ip, secrets.usernameHash(user.username()), null, now);
+                yield issuer.issue(user, ip, secrets.usernameHash(user.username()), null, installId, now);
             }
         };
     }
@@ -394,7 +425,7 @@ public class MfaService {
         if (body == null || body.enabled() == null) {
             throw ApiException.badRequest();
         }
-        reauthenticate(a, body.currentAuthKey(), remoteAddress);
+        reauthenticate(a, body.currentAuthKey(), body.reauth(), remoteAddress);
         if (body.enabled() && (!passkeys.available() || !settings.passkeyLoginAllowed() || mfa.passkeyCount(a.userId()) == 0)) {
             throw ApiException.badRequest();
         }
@@ -432,8 +463,8 @@ public class MfaService {
         return new Account(user.id(), user, session);
     }
 
-    private void reauthenticate(Account a, String currentAuthKey, String remoteAddress) {
-        reauth.require(a.userId(), currentAuthKey, remoteAddress);
+    private void reauthenticate(Account a, String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof proof, String remoteAddress) {
+        reauth.require(a.userId(), currentAuthKey, proof, remoteAddress);
     }
 
     /**

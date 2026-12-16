@@ -21,16 +21,18 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
     private final ObjectProvider<CreateUserCommand> createUser;
     private final ObjectProvider<CreateSuperAdminCommand> createSuperAdmin;
     private final ObjectProvider<ResetMfaCommand> resetMfa;
+    private final ObjectProvider<ResetLoginSchemeCommand> resetLoginScheme;
 
     private volatile int exitCode = 0;
 
     public CliRunner(ObjectProvider<MigrateCommand> migrate, ObjectProvider<CreateUserCommand> createUser,
                      ObjectProvider<CreateSuperAdminCommand> createSuperAdmin,
-                     ObjectProvider<ResetMfaCommand> resetMfa) {
+                     ObjectProvider<ResetMfaCommand> resetMfa, ObjectProvider<ResetLoginSchemeCommand> resetLoginScheme) {
         this.migrate = migrate;
         this.createUser = createUser;
         this.createSuperAdmin = createSuperAdmin;
         this.resetMfa = resetMfa;
+        this.resetLoginScheme = resetLoginScheme;
     }
 
     @Override
@@ -44,8 +46,9 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
             switch (command) {
                 case "migrate" -> exitCode = migrate.getObject().run();
                 case "create-user" -> exitCode = createUser.getObject().run(args);
-                case "create-superadmin" -> exitCode = createSuperAdmin.getObject().run();
+                case "create-superadmin" -> exitCode = createSuperAdmin.getObject().run(args);
                 case "reset-mfa" -> exitCode = resetMfa.getObject().run(args);
+                case "reset-login-scheme" -> exitCode = resetLoginScheme.getObject().run(args);
                 default -> {
                     System.err.println("Unknown command: " + command);
                     printUsage();
@@ -83,6 +86,7 @@ public class CliRunner implements ApplicationRunner, ExitCodeGenerator {
                   java -jar etvaultguard-api.jar create-superadmin     create the one SuperAdmin (asks for username and password)
                   java -jar etvaultguard-api.jar create-user --username=NAME [--display-name=TEXT] [--template=user|admin]
                   java -jar etvaultguard-api.jar reset-mfa --username=NAME   remove an account's second factors (lost device)
+                  java -jar etvaultguard-api.jar reset-login-scheme --username=NAME   put an account back on the v1 login (rollback of an upgrade)
                 """);
     }
 }

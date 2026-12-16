@@ -12,6 +12,9 @@
   h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
   p { line-height: 1.5; color: #b8bcc4; }
   button { font-size: 1rem; padding: .7rem 1.6rem; border: 0; border-radius: .4rem; background: #3b82f6; color: #fff; cursor: pointer; }
+  input { font-size: 1.3rem; letter-spacing: .15em; text-transform: uppercase; text-align: center; width: 12rem; padding: .5rem;
+          border-radius: .4rem; border: 1px solid #3b3f47; background: #1d2026; color: #e8eaed; }
+  #context { font-size: .95rem; }
   button:disabled { opacity: .5; cursor: default; }
   #status.ok { color: #6ee7a0; }
   #status.error { color: #ff8a8a; }
@@ -21,6 +24,9 @@
 <main>
   <h1 id="title">ETVaultGuard</h1>
   <p id="lead">Checking this link...</p>
+  <p id="context"></p>
+  <p><input id="code" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false"
+            aria-label="Code shown in ETVaultGuard" placeholder="Code from the app" hidden></p>
   <p><button id="go" disabled>Continue</button></p>
   <p id="status" role="status"></p>
 </main>

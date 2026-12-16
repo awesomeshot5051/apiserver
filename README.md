@@ -4,7 +4,7 @@ The server side of [ETVaultGuard](https://github.com/awesomeshot5051/ETVaultGuar
 sign-in, accounts and access control over HTTPS, backed by MariaDB. The desktop client never connects to the database;
 it talks only to this API.
 
-Current version: **3.1.0**. See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
+Current version: **3.2.0**. See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Important: this is a full refactoring
 

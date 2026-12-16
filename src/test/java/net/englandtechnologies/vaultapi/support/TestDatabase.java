@@ -27,7 +27,7 @@ public final class TestDatabase {
         if (container != null) {
             return;
         }
-        container = new MariaDBContainer("mariadb:12").withDatabaseName("etvaultguard");
+        container = new MariaDBContainer("mariadb:12.3.4").withDatabaseName("etvaultguard");
         container.start();
         Flyway.configure()
                 .dataSource(container.getJdbcUrl(), "root", container.getPassword())
@@ -61,7 +61,7 @@ public final class TestDatabase {
      */
     public static synchronized void reset() {
         start();
-        execute("DELETE FROM sessions", "DELETE FROM login_attempts", "DELETE FROM messages",
+        execute("DELETE FROM sessions", "DELETE FROM webauthn_ceremonies", "DELETE FROM login_attempts", "DELETE FROM auth_exchanges", "DELETE FROM messages",
                 "DELETE FROM system_settings", "DELETE FROM user_attributes", "DELETE FROM user_templates",
                 "DELETE FROM system_owner", "DELETE FROM users",
                 "DELETE FROM attribute_templates WHERE name NOT IN ('user', 'admin')",

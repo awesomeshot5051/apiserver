@@ -17,9 +17,11 @@ public final class AdminDtos {
      * @param role         USER, ADMIN or SUPERADMIN
      * @param status       ACTIVE or DISABLED
      * @param lastLoginAt  epoch milliseconds, or null if never or if the caller may not see it
+     * @param authScheme   {@code V1} (still signs in with the replayable auth key), {@code V2_PENDING} (a v2 key is registered, v1
+     *                     still works until its first v2 login) or {@code V2}
      */
     public record UserSummary(String id, String username, String displayName, String role, String status,
-                              Long lastLoginAt, boolean mfaRequired, boolean mfaEnabled) {
+                              Long lastLoginAt, boolean mfaRequired, boolean mfaEnabled, String authScheme) {
     }
 
     /** @param required whether an administrator requires a second factor of this account */
@@ -105,6 +107,16 @@ public final class AdminDtos {
     public record AccessUpdateRequest(List<String> granted) {
     }
 
+    /** A permission set named in the body, so the name is never part of the address (a space or a non-ASCII letter would need encoding there). */
+    public record TemplateNameRequest(String name) {
+    }
+
+    public record TemplateAccessUpdateRequest(String name, List<String> granted) {
+    }
+
+    public record PermissionNameRequest(String action) {
+    }
+
     public record PasswordPolicy(int minLength, int maxLength, boolean requireUppercase, boolean requireNumber,
                                  boolean requireSpecial, int minEntropyBits, int expirationDays) {
     }
@@ -113,9 +125,10 @@ public final class AdminDtos {
     }
 
     /**
-     * @param currentAuthKey the caller's own auth key, to prove they know their password
+     * @param currentAuthKey the caller's own auth key, to prove they know their password (an account on v1)
+     * @param reauth         the v2 proof of the password (an account on v2)
      */
-    public record SwitchUserRequest(String targetUserId, String currentAuthKey) {
+    public record SwitchUserRequest(String targetUserId, String currentAuthKey, net.englandtechnologies.vaultapi.auth.ReauthProof reauth) {
     }
 
     /**
